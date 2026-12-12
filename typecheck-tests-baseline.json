@@ -1,0 +1,90 @@
+{
+  "tests/integration/interfaces/knowledge-rest-api.test.ts": {
+    "TS18048": 15
+  },
+  "tests/integration/tools/kb-reingest.test.ts": {
+    "TS18046": 2
+  },
+  "tests/integration/tools/manage-knowledge.test.ts": {
+    "TS2345": 1
+  },
+  "tests/integration/tools/mcp-client-auth.test.ts": {
+    "TS2322": 1
+  },
+  "tests/unit/core/circuit-breaker.test.ts": {
+    "TS18048": 2
+  },
+  "tests/unit/core/mcp-client-auth.test.ts": {
+    "TS2554": 2,
+    "TS2741": 1
+  },
+  "tests/unit/core/plugin-manager.test.ts": {
+    "TS2339": 2,
+    "TS2741": 1
+  },
+  "tests/unit/core/providers/_helpers/mock-language-model.ts": {
+    "TS2322": 1,
+    "TS2741": 2
+  },
+  "tests/unit/core/providers/custom-headers-base-url.test.ts": {
+    "TS2339": 2
+  },
+  "tests/unit/core/providers/vercel-provider.copilot.createOpenAI.test.ts": {
+    "TS2345": 5,
+    "TS2352": 1,
+    "TS2493": 1,
+    "TS2556": 2
+  },
+  "tests/unit/core/providers/vercel-provider.toolloop.test.ts": {
+    "TS2322": 7,
+    "TS2741": 2
+  },
+  "tests/unit/core/tool-loop-retry.test.ts": {
+    "TS2741": 2
+  },
+  "tests/unit/interfaces/knowledge-rest-api.test.ts": {
+    "TS18048": 4
+  },
+  "tests/unit/interfaces/mcp-output-schema-registration.test.ts": {
+    "TS2345": 1
+  },
+  "tests/unit/interfaces/mcp-structured-output.test.ts": {
+    "TS2345": 1
+  },
+  "tests/unit/interfaces/mcp-tool-annotations.test.ts": {
+    "TS2345": 1
+  },
+  "tests/unit/interfaces/openapi-generator.test.ts": {
+    "TS2741": 1
+  },
+  "tests/unit/interfaces/rest-registry-filter.test.ts": {
+    "TS2741": 1
+  },
+  "tests/unit/interfaces/rest-route-registry.test.ts": {
+    "TS2741": 1
+  },
+  "tests/unit/tools/intent-resolution-ai-warning-sanitization.test.ts": {
+    "TS2741": 1
+  },
+  "tests/unit/tools/intent-resolution-ambiguity-guidance-precedence.test.ts": {
+    "TS2741": 1
+  },
+  "tests/unit/tools/intent-resolution-audit-mapping.test.ts": {
+    "TS2345": 1
+  },
+  "tests/unit/tools/intent-resolution-concurrent.test.ts": {
+    "TS2741": 3
+  },
+  "tests/unit/tools/intent-resolution-divergence-gate.test.ts": {
+    "TS2741": 2
+  },
+  "tests/unit/tools/intent-resolution-human-expression.test.ts": {
+    "TS2741": 1
+  },
+  "tests/unit/tools/intent-resolution-read-delete-skip-ai.test.ts": {
+    "TS2741": 1
+  },
+  "tests/unit/tools/knowledge-ask.test.ts": {
+    "TS2741": 2
+  }
+}

@@ -1,0 +1,148 @@
+# Dependencies
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Build outputs
+dist/
+build/
+*.tsbuildinfo
+
+# Environment and config
+.env*
+# The template is committed: placeholders only, never a value (GitHub issue #329).
+!.env.example
+config/default.yaml
+config/local.yaml
+tmp/
+
+# Runtime data
+data/lessons.json
+data/*.db
+data/*.sqlite
+
+# Logs
+logs/
+*.log
+
+# Runtime
+pids
+*.pid
+*.seed
+*.pid.lock
+
+# Coverage
+coverage/
+.nyc_output
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Codex CLI (personal, per-tool approval settings — machine-specific, same
+# treatment as .claude/settings.local.json)
+.codex/config.toml
+
+# OS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Testing
+.jest/
+
+# Debug
+debug/
+manifests/
+
+# Kubernetes
+*.kubeconfig
+kubeconfig*.yaml
+
+# Local corporate proxy CA (machine-specific, e.g. Netskope MITM root)
+corporate-ca.pem
+
+
+
+logs
+dev-debug.log
+# Dependency directories
+# Environment variables
+# Editor directories and files
+.idea
+.vscode
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+# OS specific
+
+# Taskmaster
+.taskmaster/
+
+# Creds
+gcp-creds.json
+azure-creds.json
+gke_gcloud_auth_plugin_cache
+
+# Crush
+.crush/
+
+# Agent coordination artifacts (dot-agent-deck worker tasks and reports)
+.dot-agent-deck/
+
+# Cross-agent review exchange (see "Cross-Agent Review Protocol" in AGENTS.md):
+# a live, per-machine working queue shared across worktrees via symlink, not a
+# tracked record. Findings worth keeping permanently go in the PR description
+# or a docs/ note instead.
+.agent-exchange/
+.agent-reviews
+
+# Local testing scripts
+start-http-server.sh
+
+# MCPs
+.mcp-alminni.json
+
+# MCP Registry authentication tokens
+.mcpregistry_*
+
+# Test files
+argocd-values.yaml
+argocd/
+
+# Evaluation datasets (exclude only .jsonl files, not subdirectories)
+# Evaluation data - exclude large raw datasets but keep analysis reports
+eval/datasets/*.jsonl
+eval/results/*.jsonl
+
+# Build artifacts (except Helm subchart dependencies)
+*.tgz
+!charts/charts/*.tgz
+
+/aws-creds.conf
+
+# dot-agent-deck orchestrator state (local only)
+.dot-agent-deck/
+
+# graphify-generated code graph (local, rebuild via `graphify extract .`)
+graphify-out/
+
+.env
+
+# Task files
+# tasks.json
+# tasks/
+
+# Local slide deck / scratch HTML working files (doesn't affect already-tracked
+# HTML, e.g. dex-theme/templates/*.html — .gitignore only applies to untracked files)
+*.html

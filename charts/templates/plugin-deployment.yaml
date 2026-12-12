@@ -1,0 +1,129 @@
+{{/*
+Plugin Deployments and Services (PRD #343)
+Creates Deployment + Service for plugins with image configuration (deployed mode).
+External plugins (endpoint only) are not deployed - just registered in NLP_MS_PLUGINS_CONFIG.
+*/}}
+{{- range $name, $config := .Values.plugins }}
+{{- if and $config.enabled $config.image }}
+{{- $port := include "nlp-ms.pluginPort" (dict "name" $name "config" $config) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-%s" $.Release.Name $name | quote }}
+  labels:
+    {{- include "nlp-ms.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: plugin
+    app.kubernetes.io/part-of: nlp-ms
+  {{- $annotations := include "nlp-ms.annotations" (dict "global" $.Values.annotations "local" nil) -}}
+  {{- if $annotations }}
+  annotations:
+    {{- $annotations | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name | quote }}
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name | quote }}
+        app.kubernetes.io/instance: {{ $.Release.Name }}
+      {{- $podAnnotations := include "nlp-ms.annotations" (dict "global" $.Values.annotations "local" nil) -}}
+      {{- if $podAnnotations }}
+      annotations:
+        {{- $podAnnotations | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- if eq $name "agentic-tools" }}
+      {{- /* agentic-tools uses the existing nlp-ms ServiceAccount for K8s RBAC */}}
+      serviceAccountName: {{ include "nlp-ms.serviceAccountName" $ | quote }}
+      {{- else if $config.serviceAccountName }}
+      serviceAccountName: {{ $config.serviceAccountName | quote }}
+      {{- end }}
+      containers:
+      - name: {{ $name | quote }}
+        image: {{ include "nlp-ms.imageRef" (dict "repository" $config.image.repository "tag" $config.image.tag) }}
+        imagePullPolicy: {{ $config.image.pullPolicy | default "IfNotPresent" | quote }}
+        ports:
+        - containerPort: {{ $port }}
+          name: http
+          protocol: TCP
+        lifecycle:
+          preStop:
+            exec:
+              command: ["sleep", "5"]
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: {{ $port }}
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: {{ $port }}
+          initialDelaySeconds: 30
+          periodSeconds: 5
+          timeoutSeconds: 5
+        env:
+        {{- /* #505: the plugin process listens on process.env.PORT, so set it from the same port the probes and the Service use.
+               A PORT the user set in env wins and is not repeated. envFrom cannot be read at render time, and Kubernetes lets
+               env win over envFrom, so the chart's PORT wins over a PORT from an envFrom source, keeping process and probes in step. */}}
+        {{- $userSetsPort := false }}
+        {{- range $config.env }}
+        {{- if eq (toString .name) "PORT" }}
+        {{- $userSetsPort = true }}
+        {{- end }}
+        {{- end }}
+        {{- if not $userSetsPort }}
+        - name: PORT
+          value: {{ $port | quote }}
+        {{- end }}
+        {{- if eq $name "agentic-tools" }}
+        {{- /* PRD #359: agentic-tools needs Qdrant URL for vector operations */}}
+        - name: QDRANT_URL
+          value: {{ if $.Values.qdrant.enabled }}"http://{{ $.Release.Name }}-qdrant.{{ $.Release.Namespace }}.svc.cluster.local:6333"{{ else }}{{ $.Values.qdrant.external.url | quote }}{{ end }}
+        {{- end }}
+        {{- /* #486: the same indent as the entries above, or the list is not valid YAML */}}
+        {{- with $config.env }}
+          {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- with $config.envFrom }}
+        envFrom:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        {{- with $config.resources }}
+        resources:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+      terminationGracePeriodSeconds: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ printf "%s-%s" $.Release.Name $name | quote }}
+  labels:
+    {{- include "nlp-ms.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: plugin
+    app.kubernetes.io/part-of: nlp-ms
+  {{- $svcAnnotations := include "nlp-ms.annotations" (dict "global" $.Values.annotations "local" nil) -}}
+  {{- if $svcAnnotations }}
+  annotations:
+    {{- $svcAnnotations | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ $name | quote }}
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+  ports:
+  - port: {{ $port }}
+    targetPort: {{ $port }}
+    protocol: TCP
+    name: http
+{{- end }}
+{{- end }}

@@ -1,0 +1,5 @@
+## Exclude "private wireless"/"fixed wireless" From the Bare "wireless" Access-Technology Alias
+
+`extractAccessTechnology` normalized any text containing "wireless" (or the "wireles" typo) to `5G` for load-balancing, including "private wireless" and "fixed wireless" — phrases that name technologies this domain's `preferredAccessTechnology` enum has no value for (a dedicated private network, and fixed-radio access respectively), even though both contain the shorter "wireless" alias.
+
+The KB now declares these phrases in a sibling `preferredAccessTechnologyExclusions` list (`load-balancer/resolution-config.md`), parsed by `parseAccessTechExclusionsFromKB` and checked before any alias is scored — a matching exclusion suppresses the preference outright, so "private wireless"/"fixed wireless" now resolve with no `preferredAccessTechnology` preference at all instead of incorrectly matching `5G`. `reconcilePreferencesFromRegex` independently guards against an AI-provided value that is enum-valid but names an excluded technology, so the fix holds regardless of which path (AI or regex) produced the candidate value.

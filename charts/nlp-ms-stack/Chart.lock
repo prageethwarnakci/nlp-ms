@@ -1,0 +1,6 @@
+dependencies:
+- name: nlp-ms
+  repository: file://..
+  version: 1.0.0
+digest: sha256:f1984aea74e570dd2444a45ca2ace30d421a0aa6a414fa04cb184bf82494e97f
+generated: "2026-07-21T15:03:53.319208+10:00"

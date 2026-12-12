@@ -1,0 +1,1 @@
+`ci.yml` and `labeler.yml` now cancel the previous in-flight run for the same PR/ref when a new commit is pushed, instead of letting rapid successive pushes stack up multiple full sets of parallel jobs and contend for concurrent-runner capacity.

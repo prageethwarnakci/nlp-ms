@@ -1,0 +1,35 @@
+{{/*
+CNPG Cluster for the audit trail (PRD #40). Requires the CNPG operator to
+already be installed cluster-wide (scripts/cnpg.nu `main apply cnpg`) — this
+template only declares the Cluster custom resource the operator reconciles,
+using CNPG's own official Postgres image unless postgres.imageName overrides
+it. Credentials are entirely CNPG-managed: bootstrap.initdb with no explicit
+secret makes the operator auto-generate `<fullname>-audit-postgres-app`
+(keys: username, password, dbname, host, port, uri, jdbc-uri) — nothing for
+this chart or nlp-ms-secrets to own or rotate.
+
+Set postgres.enabled=false to point at an external/SaaS Postgres instead
+(e.g. RDS/Cloud SQL in prod) — see postgres.external.* in values.yaml.
+*/}}
+{{- if .Values.postgres.enabled }}
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ printf "%s-audit-postgres" (include "nlp-ms.fullname" .) | quote }}
+  labels:
+    {{- include "nlp-ms.labels" . | nindent 4 }}
+spec:
+  {{- /* Null (or absent) omits the field: the CNPG CRD defaults spec.instances to 1. Anything else must be a whole number of at least 1. */}}
+  {{- if not (kindIs "invalid" .Values.postgres.instances) }}
+  instances: {{ include "nlp-ms.wholeNumber" (dict "name" "postgres.instances" "value" .Values.postgres.instances "min" 1 "max" 9007199254740991 "must" "a whole number of at least 1" "note" "the number of CNPG Postgres instances; null leaves the CNPG default of 1") }}
+  {{- end }}
+  {{- if .Values.postgres.imageName }}
+  imageName: {{ .Values.postgres.imageName | quote }}
+  {{- end }}
+  storage:
+    size: {{ .Values.postgres.storage.size | quote }}
+  bootstrap:
+    initdb:
+      database: {{ .Values.postgres.database | quote }}
+      owner: {{ .Values.postgres.owner | quote }}
+{{- end }}

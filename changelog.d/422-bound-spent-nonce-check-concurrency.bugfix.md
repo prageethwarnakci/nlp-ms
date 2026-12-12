@@ -1,0 +1,5 @@
+## A flood of bootstrap checks can no longer starve confirmed writes of the spent-nonce store (issue #422)
+
+Before a bootstrap confirmation token is issued, the server checks that the verdict is not already spent. That check never spends the verdict, so a caller who posted one ready verdict again and again, without a token, sent every call to the spent-nonce Postgres pool of 4 connections, and the writes of other callers waited behind them until they were refused with `SPENT_NONCE_STORE_UNAVAILABLE`. OpenSpec change `bound-spent-nonce-check-concurrency`.
+
+**The check is limited, the spend is not.** At most 2 checks hold or wait for a connection at once (a check keeps its place until its request to the pool has ended), 8 more wait their turn within the usual 3-second deadline, and any further check is refused at once with the same `SPENT_NONCE_STORE_UNAVAILABLE` ("Try again."), no token and nothing sent. The log line carries `reason: "busy"`. A confirmed write always finds a connection that checks do not hold. The in-memory store is unaffected. While a flood lasts, other callers' previews can still be refused a token; each replica limits its own pool.

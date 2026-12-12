@@ -1,0 +1,22 @@
+openapi: 3.1.0
+info: { title: Bad catalogue (intentionally typo'd for drift test), version: 0.0.1 }
+paths:
+  /intent:
+    post:
+      operationId: createIntent
+      x-service: ic-ms
+      x-safety-class: create
+      x-phase: 1
+      x-in-scope: true
+      x-requires-target: false
+      x-if-match: false
+  # This path is TYPO'd — should not match /intent/{id} in the specs
+  /intentTypo/{id}:
+    patch:
+      operationId: submitExistingDraft
+      x-service: ic-ms
+      x-safety-class: conditional
+      x-phase: 1
+      x-in-scope: true
+      x-requires-target: true
+      x-if-match: true

@@ -1,0 +1,7 @@
+## Fix CI Security Analysis Failure (ip-address, undici)
+
+CI's `Security Analysis` job (`better-npm-audit audit --level moderate`) was failing on moderate advisories in two transitive dependencies: `ip-address` (SSRF/trust-boundary bypass, `GHSA-rpw4-54j3-4h4q` + `GHSA-2vr4-cq9g-pvrc`, pulled in via `@kubernetes/client-node` > `socks-proxy-agent` > `socks` and `@modelcontextprotocol/sdk` > `express-rate-limit`) and `undici` (WebSocket permessage-deflate DoS, `GHSA-3wwx-pv8p-q78v`, pulled in via `@qdrant/js-client-rest` and `@testcontainers/postgresql` > `testcontainers`).
+
+Both had non-breaking fixes available within this repo's existing `package.json` semver ranges — `npm update ip-address undici` alone (no `package.json` edit) resolved `ip-address` 10.4.0 -> 10.7.2 and `undici` 6.28.0 -> 6.29.0 / 8.10.0 -> 8.11.2, all still satisfying their parents' declared ranges. No `.nsprc` exception was needed for either advisory.
+
+A second, freshly-published pair of advisories was also found while verifying the fix locally: `brace-expansion` (DoS via quadratic expansion/uncontrolled recursion, `GHSA-q2hr-2g5m-vwhr` / `GHSA-qhr7-859c-m2p7` / `GHSA-6j4f-fj2g-mc7p`, devDependency-only via `eslint`/`@typescript-eslint/typescript-estree`) and `fast-uri` (inconsistent host-case normalization, `GHSA-hrr3-gc8f-f4qj`, via `@modelcontextprotocol/sdk` > `ajv`). Same resolution: `npm update brace-expansion fast-uri`, no `package.json` edit, no `.nsprc` exception needed.

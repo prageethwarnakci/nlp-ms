@@ -1,0 +1,84 @@
+{{/*
+Redis cache for the audit-trail query API (PRD #40). Chart-deployed by
+default for local/dev use — hand-rolled rather than a vendored subchart
+(unlike Qdrant) since a cache-only Redis is a single container with no
+clustering/persistence complexity to justify one. Uses the official Redis
+Docker Hub image. Persistence is deliberately disabled (`--save ""`): this
+is a short-TTL query cache, not a data store, so losing it on restart is
+expected and fine.
+
+Set cache.enabled=false + cache.external.url to point at a managed/SaaS
+Redis instead (e.g. in prod) — src/cache/redis-client.ts only ever reads a
+single REDIS_URL env var, so this is a values.yaml change, not a code change.
+*/}}
+{{- if .Values.cache.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-audit-cache" (include "nlp-ms.fullname" .) | quote }}
+  labels:
+    {{- include "nlp-ms.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cache
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ printf "%s-audit-cache" (include "nlp-ms.name" .) | quote }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ printf "%s-audit-cache" (include "nlp-ms.name" .) | quote }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      containers:
+      - name: redis
+        image: {{ include "nlp-ms.imageRef" (dict "repository" .Values.cache.image.repository "tag" .Values.cache.image.tag) }}
+        imagePullPolicy: IfNotPresent
+        args:
+        - --maxmemory
+        - {{ .Values.cache.maxMemory | quote }}
+        - --maxmemory-policy
+        - allkeys-lru
+        - --save
+        - ""
+        ports:
+        - containerPort: 6379
+          name: redis
+          protocol: TCP
+        livenessProbe:
+          tcpSocket:
+            port: 6379
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        readinessProbe:
+          tcpSocket:
+            port: 6379
+          initialDelaySeconds: 2
+          periodSeconds: 5
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "50m"
+          limits:
+            memory: "320Mi"
+            cpu: "250m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ printf "%s-audit-cache" (include "nlp-ms.fullname" .) | quote }}
+  labels:
+    {{- include "nlp-ms.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cache
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ printf "%s-audit-cache" (include "nlp-ms.name" .) | quote }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+  - port: 6379
+    targetPort: 6379
+    protocol: TCP
+    name: redis
+{{- end }}

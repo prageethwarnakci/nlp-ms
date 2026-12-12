@@ -1,0 +1,52 @@
+Name:               nlp-ms-test-control-plane
+Roles:              control-plane
+Taints:             <none>
+Unschedulable:      false
+Capacity:
+  cpu:                16
+  ephemeral-storage:  957682616Ki
+  hugepages-1Gi:      0
+  hugepages-2Mi:      0
+  memory:             31586168Ki
+  pods:               200
+Allocatable:
+  cpu:                16
+  ephemeral-storage:  931633648115
+  hugepages-1Gi:      0
+  hugepages-2Mi:      0
+  memory:             31483768Ki
+  pods:               200
+PodCIDR:                      10.244.0.0/24
+PodCIDRs:                     10.244.0.0/24
+ProviderID:                   kind://docker/nlp-ms-test/nlp-ms-test-control-plane
+Non-terminated Pods:          (18 in total)
+  Namespace                   Name                                                 CPU Requests  CPU Limits  Memory Requests  Memory Limits  Age
+  ---------                   ----                                                 ------------  ----------  ---------------  -------------  ---
+  cnpg-system                 cnpg-cloudnative-pg-7cb44f6bfc-fqhqt                 0 (0%)        0 (0%)      0 (0%)           0 (0%)         154m
+  ingress-nginx               ingress-nginx-controller-56dc4b4c6-ccp8k             100m (0%)     0 (0%)      90Mi (0%)        0 (0%)         154m
+  kube-system                 coredns-7d764666f9-45bpk                             100m (0%)     0 (0%)      70Mi (0%)        170Mi (0%)     154m
+  kube-system                 coredns-7d764666f9-rr5c9                             100m (0%)     0 (0%)      70Mi (0%)        170Mi (0%)     154m
+  kube-system                 etcd-nlp-ms-test-control-plane                       100m (0%)     0 (0%)      100Mi (0%)       0 (0%)         154m
+  kube-system                 kindnet-zqbks                                        100m (0%)     100m (0%)   50Mi (0%)        50Mi (0%)      154m
+  kube-system                 kube-apiserver-nlp-ms-test-control-plane             250m (1%)     0 (0%)      0 (0%)           0 (0%)         154m
+  kube-system                 kube-controller-manager-nlp-ms-test-control-plane    200m (1%)     0 (0%)      0 (0%)           0 (0%)         154m
+  kube-system                 kube-proxy-j8z49                                     0 (0%)        0 (0%)      0 (0%)           0 (0%)         154m
+  kube-system                 kube-scheduler-nlp-ms-test-control-plane             100m (0%)     0 (0%)      0 (0%)           0 (0%)         154m
+  local-path-storage          local-path-provisioner-67b8995b4b-66hxx              0 (0%)        0 (0%)      0 (0%)           0 (0%)         154m
+  nlp-ms                      nlp-ms-agentic-tools-d4c7dbf5c-pks7h                 100m (0%)     500m (3%)   128Mi (0%)       512Mi (1%)     19m
+  nlp-ms                      nlp-ms-audit-cache-5d9944c9d-ht6vg                   50m (0%)      250m (1%)   128Mi (0%)       320Mi (1%)     153m
+  nlp-ms                      nlp-ms-audit-postgres-1                              0 (0%)        0 (0%)      0 (0%)           0 (0%)         152m
+  nlp-ms                      nlp-ms-d7dc659db-5nqvx                               200m (1%)     1 (6%)      512Mi (1%)       2Gi (6%)       7m22s
+  nlp-ms                      qdrant-5cf975f6c4-frl4x                              100m (0%)     500m (3%)   256Mi (0%)       1Gi (3%)       154m
+  stub-services               stub-ic-ms-d54f77bdb-88vxx                           100m (0%)     500m (3%)   128Mi (0%)       512Mi (1%)     154m
+  stub-services               stub-id-ms-7d696f6cd6-5pqbp                          100m (0%)     500m (3%)   128Mi (0%)       512Mi (1%)     154m
+Allocated resources:
+  (Total limits may be over 100 percent, i.e., overcommitted.)
+  Resource           Requests     Limits
+  --------           --------     ------
+  cpu                1700m (10%)  3350m (20%)
+  memory             1660Mi (5%)  5318Mi (17%)
+  ephemeral-storage  0 (0%)       0 (0%)
+  hugepages-1Gi      0 (0%)       0 (0%)
+  hugepages-2Mi      0 (0%)       0 (0%)
+Events:              <none>

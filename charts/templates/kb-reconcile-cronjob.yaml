@@ -1,0 +1,57 @@
+{{/*
+Knowledge-base cutover reconciler (GitHub issue #242, OpenSpec change
+reconcile-stuck-kb-cutover, design D8).
+
+A recurring CronJob that converges every uri left with two active versions
+(a cutover that stopped half way, or a writer that died) to its highest
+complete version, by retiring only -- it never deletes a point. One sweep is
+one scroll of the non-retired chunks plus a re-read of each uri that spans two
+versions, so a healthy knowledge base costs one query.
+
+Pod spec follows kb-sync-cronjob.yaml (plugin URL, plugins config) and
+audit-retention-cronjob.yaml (CronJob settings). It needs no OpenAI key, no
+Postgres and no RBAC: a retire re-uses the stored embedding. Rendered only
+when the agentic-tools plugin it talks to is enabled. concurrencyPolicy
+Forbid keeps two scheduled runs from overlapping; the reconciler is safe to
+run twice at once regardless.
+*/}}
+{{- $plugin := index .Values.plugins "agentic-tools" }}
+{{- if and .Values.knowledgeReconcile.enabled $plugin $plugin.enabled }}
+{{- $root := . }}
+{{- $baseName := printf "%s-kb-reconcile" (include "nlp-ms.fullname" $root) | trunc 45 | trimSuffix "-" }}
+{{- $pluginUrl := include "nlp-ms.pluginUrl" (dict "root" $root "name" "agentic-tools") }}
+{{- $pluginsConfigJson := list (dict "name" "agentic-tools" "url" $pluginUrl "required" true) | toJson }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $baseName | quote }}
+  labels:
+    {{- include "nlp-ms.labels" $root | nindent 4 }}
+spec:
+  schedule: {{ .Values.knowledgeReconcile.schedule | quote }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            {{- include "nlp-ms.jobPodLabels" (dict "root" $root "component" "kb-reconcile") | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          containers:
+          - name: kb-reconcile
+            image: {{ include "nlp-ms.imageRef" (dict "repository" $root.Values.image.repository "tag" $root.Values.image.tag) }}
+            imagePullPolicy: {{ $root.Values.image.pullPolicy | default "IfNotPresent" | quote }}
+            command: ["node", "/usr/local/lib/node_modules/@prageethw/nlp-ms/dist/jobs/knowledge-reconcile-worker.js"]
+            env:
+            - name: NLP_MS_PLUGINS_CONFIG
+              value: {{ $pluginsConfigJson | quote }}
+            - name: KNOWLEDGE_RECONCILE_GRACE_SECONDS
+              value: {{ .Values.knowledgeReconcile.graceSeconds | quote }}
+            - name: KNOWLEDGE_RECONCILE_DRY_RUN
+              value: {{ .Values.knowledgeReconcile.dryRun | quote }}
+{{- end }}

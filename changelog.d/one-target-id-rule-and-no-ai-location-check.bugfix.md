@@ -1,0 +1,9 @@
+## `resolveIntent` reads a target id one way, and checks the location when no AI is configured
+
+Three checks in `resolveIntent` now work the way the rest of the service does.
+
+- **No AI provider: an unknown location is held.** With no AI provider configured, a write whose location the knowledge base does not know (for example `create surgical slice in Atlantis`) came back `dispatch.ready: true` with a confirmation token. The same request was held with `LOCATION_NOT_GROUNDED` whenever an AI provider was configured, including when it failed. It now carries `LOCATION_NOT_GROUNDED` and is held on this path too. Confirm the location, then dispatch with `override: true`. A known location, reads and deletes are unchanged. **This is stricter:** a deployment with no AI provider that dispatched such writes without an override now needs one.
+- **A draft id under another key is not asked for again.** An AI `submitExistingDraft` or `authorSpecDraft` whose id was under `intentId`, `id` or `specId` was told to provide a draft id (`TARGET_DRAFT_REQUIRED`), although the dispatcher would fill the path from it. It now gets the result the same id under `draftId` gets. Each such result is still withheld by another warning.
+- **An AI read whose id is under `id` is not thrown away.** It was treated as an incomplete AI answer. It is now treated as the same answer with the id under `intentId`. The one stricter case: if the deterministic path resolved a different operation (for example `delete intent int-7` while the AI read `int-7`), the result is now held with `OPERATION_DIVERGENCE`. Before, the AI was reported as failed and the delete was dispatch-ready.
+
+An empty AI location was checked and is unchanged: every result it reaches is held, or is the deterministic path's own result. No MCP schema or REST path changed. (Issue #314)
