@@ -1,0 +1,118 @@
+# This workflow publishes what CI needs of this repository to the CI mirror repository,
+# prageethwarnakci/nlp-ms, which is PUBLIC (GitHub issue #570).
+#
+# CI runs in the mirror and is switched off for good here (the owner's decision, 2026-12-11). A public repository gets free runner minutes, so the
+# mirror is not a copy: for `main` and each `agent/**` branch it holds ONE parentless snapshot commit
+# of the branch tip, without the paths in scripts/mirror-rules/exclude.txt and with the company text
+# masked by scripts/mirror-rules/redactions.txt. No history, no tag, no other branch, no pull request,
+# issue, secret or package. A branch with text from scripts/mirror-rules/denylist.txt still in it is not
+# published and the run fails (naming the file and line, never the text). A branch or tag the mirror
+# holds that is not in that set is deleted. scripts/mirror-to-ci-repo.sh does the work;
+# tests/unit/ci/mirror-to-ci-repo-script.test.ts tests it against real git, and
+# tests/unit/ci/mirror-rules-real-tree.test.ts runs the real rules over this repository's real files.
+#
+# Every push to main or an agent branch is published at once; the daily schedule repairs anything a
+# push missed. A push made with the workflow's own GITHUB_TOKEN (for example a commit a workflow pushes
+# itself) does not start a workflow, so only that schedule picks it up.
+#
+# The script and the rules are the ones on the DEFAULT branch, whichever branch was pushed: a push to a
+# stale branch must not publish every branch with that branch's older rules. A manual dispatch is the
+# exception, it uses the branch it was started on, which is how an unmerged change is tried out.
+#
+# Credential: the MIRROR_PUSH_TOKEN secret, a fine-grained personal access token limited to the
+# mirror repository (Contents and Workflows: read and write; the mirror holds .github/workflows
+# files, and GitHub refuses a push that changes them without the Workflows permission). Deploy keys
+# are disabled for that organization, so a token is used. It is available to anyone who can push a
+# branch here, because a push runs the workflow file of the pushed commit: keep it limited to the
+# mirror repository. This workflow is never triggered by a pull request.
+#
+# Documented in docs/dev/ci-mirror.md.
+
+name: Mirror to the CI repository
+
+on:
+  push:
+    # No tags: a tag is not published, and a tag name can say too much.
+    branches: [ main, 'agent/**' ]
+  delete:
+  schedule:
+    # Daily repair: a push the trigger missed, a deleted ref whose event was dropped.
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+# Restrict default permissions to read-only for security
+permissions:
+  contents: read
+
+# One copy at a time, and never cancel one halfway through a push. A copy clones the repository
+# afresh, so the run that waits behind it sees everything pushed meanwhile.
+concurrency:
+  group: mirror-to-ci-repository
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: Publish the CI snapshot to the mirror
+    # Only here: the mirror itself and a fork must never push anywhere.
+    if: github.repository == 'prageethwarnak/nlp-ms'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+    # The default branch for a push, a deletion and the schedule (see the header); the dispatched branch for a
+    # manual dispatch. The ref of a push that deleted a branch no longer exists, so it could not be used anyway.
+    - name: Checkout the scripts and the rules
+      uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      with:
+        ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.repository.default_branch }}
+        sparse-checkout: scripts
+        persist-credentials: false
+
+    # Before this change is merged the default branch has no script, and a workflow cannot be started by hand until
+    # its file is on the default branch. So a push uses the script and the rules of the pushed commit itself, which
+    # is how the first run is tried out. Once the default branch has the script this step never runs.
+    - name: Use the pushed commit while the default branch has no mirror script
+      if: github.event_name == 'push' && hashFiles('scripts/mirror-to-ci-repo.sh') == ''
+      uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      with:
+        ref: ${{ github.sha }}
+        sparse-checkout: scripts
+        persist-credentials: false
+
+    # With no script at all (a schedule or a deletion before the change is merged) there is nothing to publish with:
+    # it is skipped with a warning, so the pull request that adds this workflow is not left with a red check. A manual
+    # dispatch is explicit, so it fails.
+    - name: Check the checked-out branch has the mirror script
+      id: script
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+      run: |
+        if [ -f scripts/mirror-to-ci-repo.sh ]; then
+          echo "present=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        echo "present=false" >> "$GITHUB_OUTPUT"
+        if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+          echo "::error::The branch has no scripts/mirror-to-ci-repo.sh, so there is nothing to publish with (see docs/dev/ci-mirror.md)."
+          exit 1
+        fi
+        echo "::warning::The default branch has no scripts/mirror-to-ci-repo.sh yet, so nothing is published. Until this change is merged, start the workflow with workflow_dispatch on the branch that has it (see docs/dev/ci-mirror.md)."
+
+    - name: Check the mirror push token is set
+      if: steps.script.outputs.present == 'true'
+      env:
+        MIRROR_PUSH_TOKEN: ${{ secrets.MIRROR_PUSH_TOKEN }}
+      run: |
+        if [ -z "$MIRROR_PUSH_TOKEN" ]; then
+          echo "::error::The MIRROR_PUSH_TOKEN secret is not set, so nothing can be pushed to the mirror repository (see docs/dev/ci-mirror.md)."
+          exit 1
+        fi
+
+    - name: Publish the snapshot to the mirror
+      if: steps.script.outputs.present == 'true'
+      env:
+        SOURCE_URL: https://github.com/${{ github.repository }}.git
+        SOURCE_TOKEN: ${{ github.token }}
+        MIRROR_URL: https://github.com/prageethwarnakci/nlp-ms.git
+        MIRROR_TOKEN: ${{ secrets.MIRROR_PUSH_TOKEN }}
+      run: bash scripts/mirror-to-ci-repo.sh

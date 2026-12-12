@@ -1,0 +1,1 @@
+CI's `intent-resolution` matrix job's initial test-run step timeout raised (90 -> 150 minutes) to give the now-serialized 11-file/~83-test batch (after the intent-resolution.test.ts split, PR #135) enough real wall-clock budget on CI's shared runner, instead of getting killed mid-batch despite every test that ran actually passing.

@@ -1,0 +1,125 @@
+{{/*
+Audit trail retention + migrations (PRD #40), and the spent-nonce table of dispatch (GitHub issue #350).
+
+Two Jobs, same pattern as the KB git-sync worker (kb-sync-cronjob.yaml):
+  - A recurring CronJob that purges resolutions/dispatches rows older than
+    the configured retention window. It never touches spent_nonces, which the
+    server prunes itself (OpenSpec change share-dispatch-spent-nonce-store, D4).
+  - A post-install/post-upgrade hook Job that applies pending migrations
+    immediately after deploy — without this, the schema wouldn't exist until
+    the CronJob's first daily run, leaving audit writes fail-open (silently
+    dropped) for up to 24h after a fresh install.
+
+Both work in either Postgres mode (in-cluster CNPG or external/SaaS) via the
+shared nlp-ms.auditPostgresEnv helper, and render only when some Postgres is
+actually configured (in-cluster or external), not just postgres.enabled, since
+an external Postgres still needs both jobs. Without the Postgres check, a
+deployment with neither (e.g. lightweight CI/test clusters that skip CNPG
+entirely) would still render the migrate hook Job, which would then crash on
+missing POSTGRES_HOST and — being a post-install/post-upgrade hook — fail the
+whole Helm operation.
+
+The gates differ (design D6 of share-dispatch-spent-nonce-store):
+  - The CronJob also needs auditRetention.enabled: retention is an audit policy.
+  - The migrate Job renders whenever Postgres is configured, whatever
+    auditRetention.enabled says. The server gets POSTGRES_* whenever Postgres is
+    configured, keeps spent dispatch tokens and verdicts in the spent_nonces
+    table (migration 004), and refuses every real write while that table is
+    missing. A release with retention disabled must still create it.
+A release that sets POSTGRES_* only through extraEnv renders neither Job, and
+must run the migrations itself (node dist/db/migrate-cli.js).
+
+Both pods run with podSecurityContext and securityContext (values.yaml; GitHub
+issue #425): a non-root user and a read-only root filesystem. Neither writes
+anything (shown with `docker run --read-only` against a Postgres), so neither
+mounts a volume. Their resources are auditRetention.resources.
+*/}}
+{{- $postgresConfigured := or .Values.postgres.enabled .Values.postgres.external.host }}
+{{- if $postgresConfigured }}
+{{- $root := . }}
+{{- $baseName := printf "%s-audit-retention" (include "nlp-ms.fullname" $root) | trunc 45 | trimSuffix "-" }}
+{{- if .Values.auditRetention.enabled }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $baseName | quote }}
+  labels:
+    {{- include "nlp-ms.labels" $root | nindent 4 }}
+spec:
+  schedule: {{ .Values.auditRetention.schedule | quote }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            {{- include "nlp-ms.jobPodLabels" (dict "root" $root "component" "audit-retention") | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          {{- with (include "nlp-ms.securityContext" (dict "name" "podSecurityContext" "value" $root.Values.podSecurityContext)) }}
+          securityContext:
+            {{- . | nindent 12 }}
+          {{- end }}
+          containers:
+          - name: audit-retention
+            image: {{ include "nlp-ms.imageRef" (dict "repository" $root.Values.image.repository "tag" $root.Values.image.tag) }}
+            imagePullPolicy: {{ $root.Values.image.pullPolicy | default "IfNotPresent" | quote }}
+            command: ["node", "/usr/local/lib/node_modules/@prageethw/nlp-ms/dist/jobs/audit-retention-worker.js"]
+            {{- with (include "nlp-ms.securityContext" (dict "name" "securityContext" "value" $root.Values.securityContext "pod" $root.Values.podSecurityContext "podName" "podSecurityContext")) }}
+            securityContext:
+              {{- . | nindent 14 }}
+            {{- end }}
+            {{- with $root.Values.auditRetention.resources }}
+            resources:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+            env:
+            - name: AUDIT_RETENTION_DAYS
+              value: {{ .Values.auditRetention.retentionDays | quote }}
+            {{- include "nlp-ms.auditPostgresEnv" (dict "root" $root) | nindent 12 }}
+{{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-migrate" $baseName | quote }}
+  labels:
+    {{- include "nlp-ms.labels" $root | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "5"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        {{- include "nlp-ms.jobPodLabels" (dict "root" $root "component" "audit-migrate") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with (include "nlp-ms.securityContext" (dict "name" "podSecurityContext" "value" $root.Values.podSecurityContext)) }}
+      securityContext:
+        {{- . | nindent 8 }}
+      {{- end }}
+      containers:
+      - name: audit-migrate
+        image: {{ include "nlp-ms.imageRef" (dict "repository" $root.Values.image.repository "tag" $root.Values.image.tag) }}
+        imagePullPolicy: {{ $root.Values.image.pullPolicy | default "IfNotPresent" | quote }}
+        command: ["node", "/usr/local/lib/node_modules/@prageethw/nlp-ms/dist/db/migrate-cli.js"]
+        {{- with (include "nlp-ms.securityContext" (dict "name" "securityContext" "value" $root.Values.securityContext "pod" $root.Values.podSecurityContext "podName" "podSecurityContext")) }}
+        securityContext:
+          {{- . | nindent 10 }}
+        {{- end }}
+        {{- with $root.Values.auditRetention.resources }}
+        resources:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        env:
+        {{- include "nlp-ms.auditPostgresEnv" (dict "root" $root) | nindent 8 }}
+{{- end }}

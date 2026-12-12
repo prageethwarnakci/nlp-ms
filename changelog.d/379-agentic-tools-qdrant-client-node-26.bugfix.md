@@ -1,0 +1,7 @@
+## The agentic-tools plugin's Qdrant calls work on Node 26
+
+On Node 26 every Qdrant call the plugin made failed with `TypeError: fetch failed`, cause `UND_ERR_INVALID_ARG: invalid onError method`, before a request was sent: `@qdrant/js-client-rest` 1.18.0 passed an `Agent` from its own `undici` 6 as the `dispatcher` of Node's built-in `fetch`, and Node 26's fetch rejects it (#379). The plugin now uses `@qdrant/js-client-rest` `^1.20.0`, whose `undici` 7 Agent Node 22, 24 and 26 accept (the plugin's unit tests pass on all three).
+
+- Client 1.19 removed `QdrantClient.search`, so the plugin's vector `search` now calls the Query API (`client.query` with the embedding as `query`, `POST /collections/{name}/points/query`), with the same limit, score threshold, payload and filter. The Query API needs Qdrant server 1.10 or later; the chart and the test image run 1.15.5.
+- `engines.node` in `packages/agentic-tools/package.json` goes from `>=18.0.0` to `>=22.0.0`, the client's own minimum. Both images already run Node 24.
+- New `packages/agentic-tools/tests/unit/qdrant-client-http.test.ts` runs the plugin's own operations through the real client against a local Qdrant-like HTTP server, so a client whose dispatcher the running Node rejects fails the plugin's unit tests. CI runs them on Node 24, so on CI this catches the incompatibility once CI's Node moves to the affected version; on a developer's Node 26 it catches it now.

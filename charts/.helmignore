@@ -1,0 +1,19 @@
+# Patterns to ignore when building packages.
+# This supports shell glob matching, relative path matching, and
+# negation (prefixed with !). Only one pattern per line.
+.git/
+.gitignore
+*.swp
+*.bak
+*.tmp
+*.orig
+*~
+
+# nlp-ms-stack is a separate, standalone chart that happens to live under
+# this directory for repo organization. It is not a declared dependency of
+# this chart (only qdrant/dex are, see Chart.yaml), but without this
+# ignore, Helm's directory loader sweeps its entire contents — including
+# its vendored charts/*.tgz — into this chart's package. That pushed the
+# Helm release Secret past Kubernetes' 1MB limit ("Secret ... may not be
+# more than 1048576 bytes").
+nlp-ms-stack/

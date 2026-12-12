@@ -1,0 +1,3 @@
+## Bound the AI-written spec id in the resolutions audit row
+
+The `resolutions` audit row stored the `specId` the AI model wrote exactly as received, in a btree-indexed `spec_id` column. A model steered by the query text could put an arbitrarily long, multi-line or credential-bearing string there, and an incompressible value over about 2.7 KB failed the insert, which lost the whole audit row (the write is fail-open). The row now stores the id cut to 64 characters, on one line, with credential-shaped text redacted, the same value the `AI resolution succeeded` log line carries. A catalogue id such as `ispec-hss-001` is stored unchanged, so a `specId` audit filter by a real id still matches. The result returned to the caller is unchanged (#449).

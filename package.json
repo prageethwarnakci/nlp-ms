@@ -1,0 +1,172 @@
+{
+  "name": "@prageethw/nlp-ms",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI-powered development productivity platform that enhances software development workflows through intelligent automation and AI-driven assistance",
+  "mcpName": "io.github.prageethwarnak/nlp-ms",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "nlp-ms": "./dist/mcp/server.js",
+    "nlp-ms-mcp": "./dist/mcp/server.js"
+  },
+  "exports": {
+    ".": "./dist/index.js",
+    "./mcp": "./dist/mcp/server.js"
+  },
+  "scripts": {
+    "test": "npm run test:integration",
+    "test:integration:teardown": "./tests/integration/infrastructure/teardown-cluster.sh",
+    "test:integration:server": "./tests/integration/infrastructure/start-local-server.sh",
+    "test:integration": "./tests/integration/infrastructure/run-integration-tests.sh",
+    "dev:deploy": "./scripts/deploy-dev-complete.sh",
+    "dev:deploy:with-kubeconfig": "./scripts/deploy-dev-complete.sh --kubeconfig",
+    "dev:teardown": "./scripts/teardown-dev-stubs.sh",
+    "test:integration:list-batches": "./tests/integration/infrastructure/run-integration-tests.sh --list-batches",
+    "audit:test-coverage": "./scripts/audit-integration-test-coverage.sh",
+    "validate:kb-frontmatter": "npx tsx scripts/validate-kb-frontmatter.ts",
+    "test:integration:batch:infra": "./tests/integration/infrastructure/run-integration-tests.sh --batch infra",
+    "test:integration:batch:kb": "./tests/integration/infrastructure/run-integration-tests.sh --batch kb",
+    "test:integration:batch:intent": "./tests/integration/infrastructure/run-integration-tests.sh --batch intent",
+    "test:integration:batch:intent-edge": "./tests/integration/infrastructure/run-integration-tests.sh --batch intent-edge",
+    "test:integration:batch:ai-stub": "AI_STUB=true ./tests/integration/infrastructure/run-integration-tests.sh --batch ai-stub",
+    "test:unit": "vitest --config=vitest.unit.config.ts",
+    "test:integration:watch": "vitest --config=vitest.integration.config.ts --test-timeout=1200000",
+    "test:integration:sonnet": "AI_PROVIDER=anthropic DEBUG_NLP_MS=true ./tests/integration/infrastructure/run-integration-tests.sh",
+    "test:integration:opus": "AI_PROVIDER=anthropic_opus DEBUG_NLP_MS=true ./tests/integration/infrastructure/run-integration-tests.sh",
+    "test:integration:haiku": "AI_PROVIDER=anthropic_haiku DEBUG_NLP_MS=true ./tests/integration/infrastructure/run-integration-tests.sh",
+    "test:integration:gpt": "AI_PROVIDER=openai DEBUG_NLP_MS=true ./tests/integration/infrastructure/run-integration-tests.sh",
+    "test:integration:gemini": "AI_PROVIDER=google DEBUG_NLP_MS=true ./tests/integration/infrastructure/run-integration-tests.sh",
+    "test:integration:gemini-flash": "AI_PROVIDER=google_flash DEBUG_NLP_MS=true ./tests/integration/infrastructure/run-integration-tests.sh",
+    "test:integration:grok": "AI_PROVIDER=xai DEBUG_NLP_MS=true ./tests/integration/infrastructure/run-integration-tests.sh",
+    "test:integration:kimi": "AI_PROVIDER=kimi DEBUG_NLP_MS=true ./tests/integration/infrastructure/run-integration-tests.sh",
+    "test:integration:kimi-thinking": "AI_PROVIDER=kimi_thinking DEBUG_NLP_MS=true ./tests/integration/infrastructure/run-integration-tests.sh",
+    "test:integration:bedrock": "AI_PROVIDER=amazon_bedrock AI_MODEL=global.anthropic.claude-sonnet-4-20250514-v1:0 DEBUG_NLP_MS=true ./tests/integration/infrastructure/run-integration-tests.sh",
+    "test:integration:custom-endpoint": "AI_PROVIDER=openai DEBUG_NLP_MS=true ./tests/integration/infrastructure/run-integration-tests.sh",
+    "eval:comparative": "DEBUG_NLP_MS=true npx tsx src/evaluation/eval-runner.ts",
+    "eval:operation-classification": "npx tsx src/evaluation/run-operation-classification.ts",
+    "eval:tool-loop-iterations": "npx tsx src/evaluation/run-tool-loop-iterations.ts",
+    "eval:platform-synthesis": "DEBUG_NLP_MS=true npx tsx src/evaluation/run-platform-synthesis.ts",
+    "clean": "rm -rf dist",
+    "prebuild": "npm run clean && npm run lint:src",
+    "build": "tsc --sourceMap false",
+    "postbuild": "chmod +x dist/mcp/server.js",
+    "build:prod": "npm run clean && tsc --sourceMap false --removeComments true",
+    "build:dev": "tsc --sourceMap true",
+    "build:watch": "tsc --watch",
+    "build:mcp": "npm run build && echo 'MCP server built successfully'",
+    "dev": "ts-node src/index.ts",
+    "start:mcp": "node dist/mcp/server.js",
+    "lint": "eslint src/ tests/ --pass-on-unpruned-suppressions",
+    "lint:src": "eslint src/",
+    "lint:tighten": "eslint src/ tests/ --prune-suppressions",
+    "lint:baseline": "eslint tests/ --suppress-all",
+    "typecheck:tests": "node scripts/check-test-types.js",
+    "typecheck:tests:update": "node scripts/check-test-types.js --update",
+    "format": "prettier --write src/",
+    "audit": "npm audit",
+    "version:dev": "npm version patch --preid=devel --prerelease",
+    "version:prod": "npm version patch",
+    "generate:openapi": "./scripts/generate-openapi.sh"
+  },
+  "keywords": [
+    "kubernetes",
+    "deployment",
+    "mcp",
+    "devops",
+    "containers",
+    "ai",
+    "automation",
+    "cloud-native"
+  ],
+  "author": "nlp-ms maintainers",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://git.example.com/example/nlp-ms.git"
+  },
+  "bugs": {
+    "url": "https://git.example.com/example/nlp-ms/-/issues"
+  },
+  "homepage": "https://git.example.com/example/nlp-ms#readme",
+  "publishConfig": {
+    "access": "restricted"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "files": [
+    "dist",
+    "prompts",
+    "shared-prompts",
+    "assets",
+    "scripts",
+    "catalogue",
+    "migrations",
+    "README.md",
+    "LICENSE"
+  ],
+  "devDependencies": {
+    "@eslint/js": "^9.39.2",
+    "@kubernetes/client-node": "^1.3.0",
+    "@testcontainers/postgresql": "^12.0.4",
+    "@testcontainers/redis": "^12.0.4",
+    "@types/glob": "^9.0.0",
+    "@types/handlebars": "^4.0.40",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.20.0",
+    "@types/uuid": "^10.0.0",
+    "@typescript-eslint/eslint-plugin": "^8.54.0",
+    "@typescript-eslint/parser": "^8.54.0",
+    "@vitest/ui": "^4.1.12",
+    "better-npm-audit": "^3.11.0",
+    "eslint": "^9.39.2",
+    "globals": "^17.2.0",
+    "prettier": "^3.0.0",
+    "ts-node": "^10.9.0",
+    "typescript": "^5.0.0",
+    "typescript-eslint": "^8.54.0",
+    "uuid": "^13.0.0",
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12"
+  },
+  "dependencies": {
+    "@ai-sdk/amazon-bedrock": "^4.0.119",
+    "@ai-sdk/anthropic": "^3.0.85",
+    "@ai-sdk/google": "^3.0.83",
+    "@ai-sdk/openai": "^3.0.73",
+    "@ai-sdk/xai": "^3.0.96",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@openrouter/ai-sdk-provider": "^1.2.0",
+    "@opentelemetry/api": "^1.9.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.221.0",
+    "@opentelemetry/resources": "^2.2.0",
+    "@opentelemetry/sdk-node": "^0.221.0",
+    "@opentelemetry/sdk-trace-node": "^2.2.0",
+    "@opentelemetry/semantic-conventions": "^1.37.0",
+    "ai": "^6.0.208",
+    "handlebars": "^4.7.8",
+    "ioredis": "^5.11.1",
+    "jsonwebtoken": "^9.0.3",
+    "pg": "^8.22.0",
+    "posthog-node": "^5.23.0",
+    "simple-git": "^4.0.2",
+    "yaml": "^2.8.0"
+  },
+  "optionalDependencies": {
+    "@rollup/rollup-linux-x64-gnu": "4.52.5"
+  },
+  "overrides": {
+    "archiver-utils": {
+      "glob": "^14.0.2"
+    },
+    "fast-uri": "^3.1.4",
+    "hono": "^4.12.27"
+  },
+  "allowScripts": {
+    "esbuild@0.27.2": true,
+    "fsevents@2.3.3": true,
+    "protobufjs@7.6.5": true
+  }
+}

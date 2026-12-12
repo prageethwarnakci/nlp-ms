@@ -1,0 +1,928 @@
+name: CI Pipeline & Security
+
+on:
+  pull_request:
+    types: [ opened, synchronize, reopened ]
+    branches: [ main ]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'changelog.d/**'
+      - 'openspec/**'
+      - 'examples/knowledgebase/**'
+      - '.dot-agent-deck.toml'
+  push:
+    # Every branch: the CI mirror (prageethwarnakci/nlp-ms) gets branches but never pull requests, so a
+    # branch push is how it runs CI. The root jobs below skip that push here, where the pull_request run
+    # covers it (GitHub issue #570, docs/dev/ci-mirror.md). The mirror receives only main and agent/**.
+    # No paths-ignore on purpose. A path filter on a push looks only at that push, while the one on
+    # pull_request looks at the whole pull request: a changelog commit pushed after a code commit would start
+    # no run and leave the pull request head without a result (Cross-Agent Review CR-002). The cost is that a
+    # docs-only branch runs CI in the mirror.
+    branches: [ '**' ]
+  workflow_dispatch:
+
+# A newer push cancels the run in progress on the same branch, but never on main (GitHub issue #594). A cancelled run's
+# report job posts `mirror-ci: error` to its commit; on a branch the pull request's head has moved on, but on main it
+# left a misleading `error` on a commit whose content the newer run covers. On main a run in progress finishes and one run
+# waits behind it; a newer push normally replaces the waiting one (GitHub orders waiting runs by when they start waiting and
+# does not guarantee that order), so a commit that never ran gets no status at all instead of a wrong one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+# Restrict default permissions to read-only for security
+permissions: read-all
+
+jobs:
+  build:
+    # In the CI mirror: every push and dispatch, never a pull request (the mirror is public and an outsider's
+    # pull request would run CI with no secrets and fail noisily). Everywhere else: a push only to main (the
+    # pull_request run would cover a branch, and both would run side by side if the owner ever re-enabled CI here), and
+    # every other event. See docs/dev/ci-mirror.md (#570).
+    if: github.repository == 'prageethwarnakci/nlp-ms' && github.event_name != 'pull_request'
+      || github.repository != 'prageethwarnakci/nlp-ms' && github.event_name != 'push'
+      || github.repository != 'prageethwarnakci/nlp-ms' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read  # Required to checkout code
+    outputs:
+      secrets-available: ${{ steps.secrets-check.outputs.available }}
+
+    steps:
+    # The CI mirror is public and this job checks out the private im repository, so a failing test could print its
+    # text. LOG_MASK_VALUES (a secret in the mirror, one word per line, never written in a file) lists the words to
+    # hide; each is registered here and the runner then shows it as *** in the rest of this job's log. Unset in
+    # this repository, so the step does nothing here (#570, docs/dev/ci-mirror.md).
+    - name: Hide the words in LOG_MASK_VALUES from this job's log
+      env:
+        LOG_MASK_VALUES: ${{ secrets.LOG_MASK_VALUES }}
+      run: |
+        while IFS= read -r word || [ -n "$word" ]; do
+          if [ -n "$word" ]; then
+            echo "::add-mask::$word"
+          fi
+        done <<< "$LOG_MASK_VALUES"
+
+    - name: Checkout code
+      uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      with:
+        submodules: true
+        # examples/knowledgebase/im is a private submodule; the default
+        # GITHUB_TOKEN can't authenticate cross-repo, so use a PAT with
+        # read access to it instead.
+        token: ${{ secrets.SUBMODULE_TOKEN }}
+
+    - name: Setup Node.js
+      uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+      with:
+        node-version: '24.x'
+        cache: 'npm'
+
+    - name: Install dependencies
+      run: npm ci
+
+    - name: Install Devbox
+      uses: jetify-com/devbox-install-action@8c6a66ed6273138b1915457069de78cb52fe3bd7 # v0.15.0
+      with:
+        enable-cache: true
+
+    - name: Run linter
+      run: devbox run -- npm run lint
+
+    - name: Build project
+      run: devbox run -- npm run build
+
+    - name: Type-check tests
+      run: devbox run -- npm run typecheck:tests
+
+    - name: Run unit tests
+      run: npm run test:unit
+
+    # The agentic-tools plugin is its own npm package (own lockfile and
+    # vitest config), so the root test:unit above does not reach
+    # packages/agentic-tools/tests/unit/. Install from the plugin's lockfile
+    # and run its suite here (#363). Like the root unit tests it needs only
+    # Node, not devbox. --ignore-scripts: no dependency lifecycle script runs
+    # on the runner (SonarCloud); the suite passes without them (rolldown's
+    # platform binary, which vite uses, is an optional dependency, not a
+    # postinstall). The Docker step below runs its own npm ci and prunes.
+    - name: Run agentic-tools plugin unit tests
+      working-directory: packages/agentic-tools
+      run: |
+        npm ci --ignore-scripts
+        npm run test:unit
+
+    # Vitest transpiles without type-checking, the plugin's tsconfig.json
+    # (its build) excludes tests/, and the root typecheck:tests above covers
+    # only the root src/ and tests/, so nothing else type-checks the plugin's
+    # tests (#372). tsc -p tsconfig.test.json: the plugin's own (strict)
+    # settings over src/ and tests/, noEmit; any error fails the job (no
+    # baseline). Uses the node_modules the step above installed.
+    - name: Type-check agentic-tools plugin tests
+      working-directory: packages/agentic-tools
+      run: npm run typecheck:tests
+
+    - name: Check if secrets are available
+      id: secrets-check
+      env:
+        AI_PROVIDER_KEY: ${{ secrets.AI_PROVIDER_KEY }}
+      run: |
+        if [ -n "$AI_PROVIDER_KEY" ]; then
+          echo "available=true" >> $GITHUB_OUTPUT
+        else
+          echo "available=false" >> $GITHUB_OUTPUT
+          echo "::warning::API keys not available - this is expected for PRs from forks. CI does not run the integration tests for them."
+        fi
+
+    - name: Build Docker images
+      run: |
+        npm pack
+        docker build -t nlp-ms-test:test .
+        rm -f prageethw-nlp-ms-*.tgz
+        (cd packages/agentic-tools && npm ci && npm run build && npm prune --omit=dev)
+        docker build -t nlp-ms-test-agentic-tools:test ./packages/agentic-tools
+        mkdir -p ./tmp
+        docker save nlp-ms-test:test -o ./tmp/nlp-ms-test.tar
+        docker save nlp-ms-test-agentic-tools:test -o ./tmp/nlp-ms-agentic-tools-test.tar
+
+    - name: Upload Docker images
+      if: steps.secrets-check.outputs.available == 'true'
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      with:
+        name: docker-images
+        path: |
+          ./tmp/nlp-ms-test.tar
+          ./tmp/nlp-ms-agentic-tools-test.tar
+        retention-days: 1
+
+    - name: Skip integration tests (fork PR)
+      if: steps.secrets-check.outputs.available == 'false'
+      run: |
+        echo "::notice::Integration tests skipped - secrets not available for fork PRs"
+        echo "A maintainer can push the branch to this repository, or run the integration runner locally, to test it"
+
+  audit-test-coverage:
+    name: Audit Integration Test Coverage
+    # In the CI mirror: every push and dispatch, never a pull request (the mirror is public and an outsider's
+    # pull request would run CI with no secrets and fail noisily). Everywhere else: a push only to main (the
+    # pull_request run would cover a branch, and both would run side by side if the owner ever re-enabled CI here), and
+    # every other event. See docs/dev/ci-mirror.md (#570).
+    if: github.repository == 'prageethwarnakci/nlp-ms' && github.event_name != 'pull_request'
+      || github.repository != 'prageethwarnakci/nlp-ms' && github.event_name != 'push'
+      || github.repository != 'prageethwarnakci/nlp-ms' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+    # The CI mirror is public and this job checks out the private im repository, so a failing test could print its
+    # text. LOG_MASK_VALUES (a secret in the mirror, one word per line, never written in a file) lists the words to
+    # hide; each is registered here and the runner then shows it as *** in the rest of this job's log. Unset in
+    # this repository, so the step does nothing here (#570, docs/dev/ci-mirror.md).
+    - name: Hide the words in LOG_MASK_VALUES from this job's log
+      env:
+        LOG_MASK_VALUES: ${{ secrets.LOG_MASK_VALUES }}
+      run: |
+        while IFS= read -r word || [ -n "$word" ]; do
+          if [ -n "$word" ]; then
+            echo "::add-mask::$word"
+          fi
+        done <<< "$LOG_MASK_VALUES"
+
+    - name: Checkout code
+      uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+
+    - name: Install Devbox
+      uses: jetify-com/devbox-install-action@8c6a66ed6273138b1915457069de78cb52fe3bd7 # v0.15.0
+      with:
+        enable-cache: true
+
+    - name: Run coverage audit
+      run: devbox run -- ./scripts/audit-integration-test-coverage.sh
+
+  integration-test:
+    name: integration-test (${{ matrix.name }})
+    needs: [build, audit-test-coverage]
+    if: needs.build.outputs.secrets-available == 'true'
+    runs-on: ubuntu-latest
+    # intent-resolution (now the three shards intent-resolution-a|b|c, see the
+    # matrix below) and intent-edge-cases are real, sequential Copilot calls
+    # (individual tests observed 15-185s each locally); 30 was too tight and
+    # both timed out here rather than reporting an actual pass/fail. Bumped
+    # further (50->75) when switching the default model to gpt-5-mini,
+    # which runs noticeably slower per-call than claude-haiku-4.5 for this
+    # same workload. Bumped again (75->95) after CI run 34795918543
+    # confirmed the intent-resolution job's own log showing 83/83 tests
+    # actually pass ("All integration tests passed!"), with the step
+    # killed by the 70-minute step timeout below at ~64.87 minutes of real
+    # test execution, right as cluster cleanup was starting -- not a test
+    # failure, a timeout too tight for that run's actual duration.
+    # PR #131's toolLoopWithRetry() (up to 3 attempts on a transient
+    # 401/403/408/429/5xx) is a SUSPECTED contributing factor -- it's the
+    # only AI-call-timing-relevant change between when these values were
+    # last sized and this incident, and is the mechanism that plausibly
+    # explains extra latency -- but this specific run's own retry log
+    # lines weren't captured (the retry helper's logger.warn() calls land
+    # in the nlp-ms pod's own log, not this job's vitest output, and the
+    # ephemeral Kind cluster was gone before that could be pulled), so
+    # treat this as unconfirmed attribution, not a proven root cause
+    # (codex review CR-001, PR #133). If a future job approaches this new
+    # limit again, capture the pod's logs (kubectl logs deploy/nlp-ms) or
+    # grep this job's own log for "retrying" before bumping the timeout
+    # further -- confirm retries are actually the cause rather than a
+    # different regression before treating another bump as the fix.
+    #
+    # Bumped again (95->180) alongside splitting the "Run integration
+    # tests" step into two separate steps (initial run: 90 min, rerun-on-
+    # transient-failure: a fresh 60 min of its own -- see that step's own
+    # comment for the 2026-09-14/15 PR #129 run that exposed the old
+    # shared-budget bug). This job-level value is a genuinely independent,
+    # harder ceiling than either step's own timeout-minutes -- GitHub
+    # cancels the whole job at this limit regardless of which step is
+    # active, so it must cover BOTH steps' full budgets plus everything
+    # else the job does, or a slow initial run could still starve the
+    # rerun of its supposedly-independent time via the job limit instead
+    # of the step limit (codex review CR-001, this PR). 90+60=150 for the
+    # two test steps; the non-test setup/teardown overhead (Set up job,
+    # Free disk space, checkout, Node/devbox setup, Docker image
+    # download+load, post-steps) was actually measured across all 9
+    # sibling jobs in PR #129 run 34917761140 at 2-4m48s each (not the
+    # 10-15 minutes originally guessed here without checking) -- so 180
+    # gives a 30-minute buffer over the 150-minute step sum, comfortably
+    # above the ~5-minute worst case actually observed.
+    #
+    # Bumped again, but ONLY for the intent-resolution matrix entry
+    # (180->240; every other entry keeps 180) -- see the initial-run
+    # step's own comment below for why. 150+60=210 for that entry's two
+    # test steps; 240 keeps the same ~30-minute buffer pattern above that
+    # sum. Scoped by matrix.name (same conditional-by-matrix.name pattern
+    # already used for SKIP_PROMETHEUS/SKIP_KYVERNO/SKIP_CNPG below)
+    # rather than raised for every matrix entry -- codex review CR-001 on
+    # this PR flagged that an unscoped bump would let a genuinely stuck
+    # job in any OTHER entry occupy a runner for an extra hour before
+    # failing, for no benefit to that entry.
+    #
+    # That one entry is now three shard entries (intent-resolution-a|b|c,
+    # OpenSpec change speed-up-ai-integration-jobs, D5/D7), each given the
+    # same 240 for now (parity while the split is measured; tightening it from
+    # real shard durations is a follow-up). Every shard name is listed below
+    # and in the step timeout and both SKIP_CNPG expressions;
+    # tests/unit/ci/ai-integration-shards.test.ts fails if one is missing.
+    timeout-minutes: ${{ (matrix.name == 'intent-resolution-a' || matrix.name == 'intent-resolution-b' || matrix.name == 'intent-resolution-c') && 240 || 180 }}
+    # version.test.ts's stack (Kyverno + Prometheus + Prometheus MCP server +
+    # nlp-ms + agentic-tools + ingress-nginx) doesn't reliably fit a
+    # 2-core/7GB runner alone -- 2026-07-21 saw real node resource pressure
+    # (Qdrant pods Evicted, ErrImageNeverPull), not just scheduling delay.
+    # run-integration-tests.sh now installs only Kyverno's admission
+    # controller (the only one version.ts's status check actually reads;
+    # background/cleanup/reports controllers were previously installed too
+    # but never checked) to cut 3 of Kyverno's 4 pods. Left non-blocking
+    # until that's confirmed to hold up on this runner tier across multiple
+    # real CI runs -- still reports pass/fail either way.
+    continue-on-error: ${{ matrix.name == 'version' }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      # The 16 matrix jobs other than ai-stub are given the live provider and
+      # share one Copilot token (AI_PROVIDER_KEY) (dispatch-spent-nonce-restart
+      # is one of them, though its test makes no AI call; multi-replica-mcp-and-nonce
+      # is another, and its resolve step does call the provider); the 17th, ai-stub,
+      # does not call the provider at all (AI_STUB=true replaces the chat model
+      # with the in-cluster stub), though it still needs OPENAI_API_KEY for
+      # embeddings. Each
+      # runs on its own isolated runner VM, so parallelism here has no effect
+      # on a single job's own CPU/memory ceiling (e.g. the "version" job's
+      # stack still has to fit in that one runner regardless).
+      #
+      # max-parallel:4 (2026-07-15) wasn't enough: a 2026-07-18 run saw 8/11
+      # jobs fail simultaneously, sharing one symptom (KB ingest never
+      # emitting a result) that was dropped to max-parallel:1 as CPU
+      # over-commit. Confirmed 2026-07-19 that symptom's actual cause was an
+      # invalid OPENAI_API_KEY CI secret, not runner contention or the
+      # Copilot token being shared across concurrent jobs -- see
+      # knowledge-ingestion-job.ts's history and sync-ci-secrets.sh. With
+      # that fixed, back to full parallelism. api.githubcopilot.com is still
+      # separately documented as flaky under load (vercel-provider.ts:228,
+      # 30-70% single-request success rate observed) -- if that resurfaces
+      # as real flakiness under concurrent load, it's a Copilot-token
+      # problem to solve on its own terms, not a reason to serialize the
+      # whole matrix again.
+      #
+      # No max-parallel on purpose (GitHub issue #578): every entry may start at once, and GitHub starts as many as the
+      # account's runner limit allows. This line used to say 17, the number of entries, so that no job queued behind
+      # another; a value below the number of entries would make some wait for others. The cap applied to one run's
+      # matrix only, so it never limited several runs together. A matrix is refused above 256 entries; a unit test
+      # (tests/unit/ci/ai-integration-shards.test.ts) fails if a max-parallel line comes back or the matrix outgrows that.
+      matrix:
+        include:
+          # Tests needing optional infrastructure (separate clusters)
+          - name: version
+            tests: version
+          # Base-only tests (grouped to share cluster setup overhead)
+          - name: base-group-1
+            tests: manage-knowledge auth-rejection
+          - name: base-group-2
+            tests: openapi plugin dispatch-rest-envelope dispatch-class-trust dispatch-target-id-path malformed-request-target request-url-userinfo-logs
+          - name: infrastructure
+            tests: infrastructure
+          - name: knowledge-rest-api
+            tests: knowledge-rest-api
+          # intent-resolution is three shards, each its own job on its own
+          # cluster (OpenSpec change speed-up-ai-integration-jobs, D5): the 14
+          # files (the 10 split intent-resolution-N.test.ts, the pre-existing
+          # intent-resolution-location-type.test.ts,
+          # intent-resolution-location-gate-messages.test.ts,
+          # intent-resolution-gating-warning-messages.test.ts and
+          # intent-resolution-reasoning-summary.test.ts) are divided
+          # between the local batches BATCH_INTENT_A/B/C in
+          # run-integration-tests.sh, which `--batch intent-a|b|c` runs.
+          #
+          # Why `--batch` and not a bare positional filter ("intent-resolution"):
+          # a bare filter runs every matching file as concurrent vitest forks
+          # (vitest.integration.config.ts's default maxWorkers: 30), and each
+          # file's beforeAll does a destructive DELETE /api/v1/knowledge + KB
+          # re-ingest against the SAME shared Qdrant collection in its cluster,
+          # so one file's KB wipe can race another file's still-running
+          # assertions. Each BATCH_INTENT_* config pins maxForks=1 (serialized)
+          # via run_one_batch() (Cross-Agent Review CR-001, PR #135), and the
+          # shards never share a cluster, so one shard's wipe cannot reach
+          # another's files. This job used to run all of them serially as
+          # `--batch intent`; BATCH_INTENT still lists all 14 files for local
+          # use.
+          #
+          # Adding or renaming a shard means: keep BATCH_INTENT_A/B/C an exact
+          # partition of BATCH_INTENT and of the intent-resolution-*.test.ts
+          # files, and add its name to the job timeout, the step timeout and
+          # both SKIP_CNPG expressions below. tests/unit/ci/
+          # ai-integration-shards.test.ts fails if any of that is missed.
+          - name: intent-resolution-a
+            tests: --batch intent-a
+          - name: intent-resolution-b
+            tests: --batch intent-b
+          - name: intent-resolution-c
+            tests: --batch intent-c
+          - name: intent-edge-cases
+            tests: intent-edge-cases domain-ambiguity-override-gate dispatch-intent-no-bearer-in-response dispatch-verdict-tokens
+          - name: kb-deduplication-reingest
+            tests: kb-deduplication kb-concurrent-ingest kb-reingest
+          - name: kb-gitknowledgesource-sync
+            tests: kb-gitknowledgesource-sync
+          - name: mcp-client-auth
+            tests: mcp-client-auth
+          - name: spec
+            tests: spec-authoring-end-to-end
+          # Needs CNPG Postgres (postgres.enabled) — every other job passes
+          # SKIP_CNPG=true to save cluster resources. audit-trail-e2e, the
+          # intent-resolution shards, intent-edge-cases,
+          # dispatch-spent-nonce-restart and multi-replica-mcp-and-nonce are the
+          # exceptions (see the SKIP_CNPG env line below for why the others need
+          # it too).
+          - name: audit-trail-e2e
+            tests: audit-trail-e2e
+          # Restarts the nlp-ms Deployment (kubectl rollout restart) and needs CNPG Postgres, the shared
+          # spent-nonce store (GitHub issue #350): its own cluster, so the restart cuts no other file's requests,
+          # and SKIP_CNPG off for it in both steps below. `--batch spent-nonce` (BATCH_SPENT_NONCE) runs its one
+          # file with one worker.
+          - name: dispatch-spent-nonce-restart
+            tests: --batch spent-nonce
+          # Raises the nlp-ms Deployment to two replicas (helm upgrade --reuse-values --set replicaCount=2) and
+          # back to one, so it has its own cluster and runs its one file alone, and needs CNPG Postgres, the shared
+          # spent-nonce store and the audit trail both pods write (OpenSpec change lift-single-replica-guard, GitHub
+          # issue #406): SKIP_CNPG off for it in both steps below. `--batch multi-replica` (BATCH_MULTI_REPLICA) runs
+          # its one file with one worker. Its resolve step calls the live AI provider like the other jobs, and
+          # asserts no answer.
+          - name: multi-replica-mcp-and-nonce
+            tests: --batch multi-replica
+          # The deterministic AI provider stub (OpenSpec change
+          # add-ai-provider-stub-for-integration-tests, GitHub issue #241). The
+          # AI_STUB env below ('true' for this entry only, in both the Run and
+          # Re-run steps) makes the runner deploy the stub and point the service
+          # at it, so this job calls no AI provider; it still needs
+          # OPENAI_API_KEY, because embeddings are independent of the chat
+          # model. `--batch ai-stub` (BATCH_AI_STUB, not in BATCH_ORDER) runs the
+          # example test, which makes no audit assertion, so this job keeps the
+          # default SKIP_CNPG=true. tests/unit/ci/ai-stub-runner-wiring.test.ts
+          # pins the entry and the AI_STUB lines.
+          - name: ai-stub
+            tests: --batch ai-stub
+          # Not included:
+          #   copilot-provider    — opt-in only (self-skips without AI_PROVIDER=copilot
+          #                         + GITHUB_COPILOT_TOKEN, which CI doesn't set)
+          #
+          # query / manage-org-data-* / project-setup jobs were removed 2026-07-12:
+          # their tools (query, impact_analysis, manageOrgData, projectSetup) and
+          # test files were deleted in 3972533 (2026-07-11); the matrix jobs were
+          # never cleaned up and had been matching zero files since.
+
+    steps:
+    # The CI mirror is public and this job checks out the private im repository, so a failing test could print its
+    # text. LOG_MASK_VALUES (a secret in the mirror, one word per line, never written in a file) lists the words to
+    # hide; each is registered here and the runner then shows it as *** in the rest of this job's log. Unset in
+    # this repository, so the step does nothing here (#570, docs/dev/ci-mirror.md).
+    - name: Hide the words in LOG_MASK_VALUES from this job's log
+      env:
+        LOG_MASK_VALUES: ${{ secrets.LOG_MASK_VALUES }}
+      run: |
+        while IFS= read -r word || [ -n "$word" ]; do
+          if [ -n "$word" ]; then
+            echo "::add-mask::$word"
+          fi
+        done <<< "$LOG_MASK_VALUES"
+
+    - name: Free disk space
+      # 2026-09 regression (repo-wide, every branch, not this job alone):
+      # the version/audit-trail-e2e/intent-resolution/intent-edge-cases jobs
+      # (then 4 jobs; 6 now that intent-resolution is the three shards
+      # intent-resolution-a|b|c) -- the only ones that don't
+      # SKIP_PROMETHEUS/SKIP_KYVERNO/SKIP_CNPG below
+      # -- started failing with node DiskPressure and Evicted pods
+      # (ephemeral-storage exhausted) partway through cluster bring-up, with
+      # no code change on this repo's side across the gap (confirmed via
+      # `gh run list` bisection: last known-good run 2026-08-12, first
+      # failing run 2026-09-05, nothing in between). ubuntu-latest's
+      # preinstalled toolchains this repo never touches (Android SDK, .NET,
+      # GHC/Haskell, CodeQL bundles) commonly total 20-30+GB and are a
+      # well-known cause of exactly this failure once GitHub's own runner
+      # image grows -- reclaim them unconditionally, before anything else
+      # runs, rather than assuming this runner tier's headroom stays fixed
+      # over time. `|| true` on each removal: paths vary by runner image
+      # version and are removed best-effort, not required to exist.
+      run: |
+        echo "Disk usage before cleanup:"
+        df -h /
+        sudo rm -rf /usr/local/lib/android || true
+        sudo rm -rf /usr/share/dotnet || true
+        sudo rm -rf /opt/ghc || true
+        sudo rm -rf /usr/local/.ghcup || true
+        sudo rm -rf /opt/hostedtoolcache/CodeQL || true
+        sudo rm -rf /usr/local/share/powershell || true
+        sudo rm -rf /usr/local/share/chromium || true
+        sudo rm -rf /usr/local/lib/node_modules || true
+        echo "Disk usage after cleanup:"
+        df -h /
+
+    - name: Checkout code
+      uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      with:
+        submodules: true
+        # examples/knowledgebase/im is a private submodule; the default
+        # GITHUB_TOKEN can't authenticate cross-repo, so use a PAT with
+        # read access to it instead.
+        token: ${{ secrets.SUBMODULE_TOKEN }}
+
+    - name: Setup Node.js
+      uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+      with:
+        node-version: '24.x'
+        cache: 'npm'
+
+    - name: Install dependencies
+      run: npm ci
+
+    - name: Install Devbox
+      uses: jetify-com/devbox-install-action@8c6a66ed6273138b1915457069de78cb52fe3bd7 # v0.15.0
+      with:
+        enable-cache: true
+
+    - name: Download Docker images
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+      with:
+        name: docker-images
+        path: ./tmp
+
+    - name: Load Docker images
+      run: |
+        docker load -i ./tmp/nlp-ms-test.tar
+        docker load -i ./tmp/nlp-ms-agentic-tools-test.tar
+
+    - name: Run integration tests (${{ matrix.name }})
+      id: initial_run
+      # continue-on-error here is load-bearing, not cosmetic: it's what lets
+      # the separate rerun step below (which needs its OWN independent
+      # timeout-minutes budget -- see that step's comment for why) run at
+      # all when this step fails, without this step's own failure alone
+      # sinking the job before the rerun gets a chance. The job's real
+      # pass/fail verdict is decided later, by whichever of the two steps
+      # actually runs without continue-on-error and without a masked exit:
+      # this step only "counts" toward job failure if the rerun step below
+      # is skipped (initial run passed, nothing to rerun) or itself fails.
+      continue-on-error: true
+      run: |
+        devbox run -- ./tests/integration/infrastructure/run-integration-tests.sh ${{ matrix.tests }}
+      # Bumped, but ONLY for the intent-resolution matrix job (90->150;
+      # every other entry keeps 90), scoped by matrix.name the same way
+      # SKIP_PROMETHEUS/SKIP_KYVERNO/SKIP_CNPG already are below -- codex
+      # review CR-001 on this PR flagged that an unscoped bump would let a
+      # genuinely stuck job in any OTHER entry occupy a runner for an
+      # extra hour before failing, for no benefit to that entry. Confirmed
+      # live 2026-09-15 (PR #135 run 34950332154): once PR #135's 10-file
+      # split of intent-resolution.test.ts landed on this branch, the
+      # intent-resolution matrix job's `tests: --batch intent` now
+      # serializes 11 files/~83 tests (maxForks=1, fixing the KB race --
+      # see PR #136/CR-001) in ONE step instead of running them as
+      # concurrent forks. The initial run got killed by the old 90-minute
+      # budget partway through file 3 of 11, having only completed file 5
+      # and part of file 3 -- the job log shows every test that DID run
+      # passed (zero assertion failures), so this was purely a budget
+      # shortfall, not a flaky/broken test. The same serialized batch
+      # completed locally in ~61 minutes (./tmp/split-verify-batch-intent-
+      # serialized.log), so CI's shared 2-vCPU runner node (already
+      # documented as contended elsewhere in this file, e.g. the reranking
+      # RERANK_TIMEOUT_MS comment in knowledge-rerank.ts) needs
+      # meaningfully more wall-clock time for the same work. 150 gives
+      # ~2.5x the locally-measured 61-minute baseline -- generous headroom
+      # rather than the exact minimum, matching this file's established
+      # bump pattern -- rather than gambling on a bare retry landing under
+      # lighter load.
+      #
+      # That job is now three shards (intent-resolution-a|b|c, OpenSpec change
+      # speed-up-ai-integration-jobs): each runs `--batch intent-a|b|c`, its
+      # own 3-5 files serially on its own cluster, and keeps this 150 for now
+      # (parity while the split is measured; a shard needs far less, and
+      # tightening it is a follow-up). The names must be listed here; see the
+      # job-level timeout above for the unit test that checks it.
+      timeout-minutes: ${{ (matrix.name == 'intent-resolution-a' || matrix.name == 'intent-resolution-b' || matrix.name == 'intent-resolution-c') && 150 || 90 }}
+      env:
+        SKIP_DOCKER_BUILD: "true"
+        # GitHub-hosted runners (2-core/7GB) are more resource-constrained
+        # than local dev machines; skipping unused components was needed
+        # after the nlp-ms pod itself got stuck Pending (scheduler couldn't
+        # fit it alongside CloudNativePG + Kyverno + Prometheus). The
+        # "version" job is the exception: version.test.ts comprehensively
+        # asserts on Kyverno and the Prometheus MCP server (system.kyverno.*,
+        # system.mcpServers.*) by design, so it deploys the full stack
+        # instead of skipping those two.
+        SKIP_PROMETHEUS: ${{ matrix.name != 'version' && 'true' || '' }}
+        SKIP_KYVERNO: ${{ matrix.name != 'version' && 'true' || '' }}
+        # audit-trail-e2e needs it for its own assertions; the intent-resolution
+        # shards (intent-resolution-a|b|c, every one of them) and
+        # intent-edge-cases need it because PRD #49 added
+        # expectAuditResolutionPath checks (GET .../audit/resolutions/:id)
+        # to those files. auditResolution() is fail-open (never throws) when
+        # Postgres is unavailable, so without CNPG those checks don't time
+        # out or error -- they deterministically 404 on every call, which
+        # looked exactly like a settle-window timing issue (bumping the wait
+        # from 500ms to 2000ms didn't help, confirmed live 2026-07-19) until
+        # traced to the actual dependency. dispatch-spent-nonce-restart needs it
+        # because its subject is the spent-nonce store in that Postgres, which
+        # must outlive a restart of the server pod (GitHub issue #350).
+        # multi-replica-mcp-and-nonce needs it because the chart renders more
+        # than one replica only with Postgres, and its subject is that shared
+        # store and the audit rows both pods write (GitHub issue #406).
+        SKIP_CNPG: ${{ (matrix.name != 'audit-trail-e2e' && matrix.name != 'intent-resolution-a' && matrix.name != 'intent-resolution-b' && matrix.name != 'intent-resolution-c' && matrix.name != 'intent-edge-cases' && matrix.name != 'dispatch-spent-nonce-restart' && matrix.name != 'multi-replica-mcp-and-nonce') && 'true' || '' }}
+        # No test file asserts on Jaeger/OTEL tracing (unlike the others
+        # above, no per-job exception needed) -- always skip in CI.
+        SKIP_JAEGER: "true"
+        # 'true' for the ai-stub job only: the runner then deploys the stub and
+        # overrides the four provider settings below (AI_PROVIDER, AI_MODEL,
+        # AI_PROVIDER_KEY, AI_PROVIDER_BASE_URL) for that run.
+        AI_STUB: ${{ matrix.name == 'ai-stub' && 'true' || '' }}
+        AI_PROVIDER: ${{ vars.AI_PROVIDER }}
+        AI_MODEL: ${{ vars.AI_MODEL }}
+        AI_PROVIDER_KEY: ${{ secrets.AI_PROVIDER_KEY }}
+        # Required when AI_PROVIDER=deepseek (ai-provider-factory.ts has no
+        # hardcoded default base URL for it, unlike copilot) — empty/unset is
+        # a harmless no-op for providers that don't need it (e.g. copilot).
+        AI_PROVIDER_BASE_URL: ${{ vars.AI_PROVIDER_BASE_URL }}
+        # Same PAT again -- infrastructure.test.ts asserts nlp-ms-secrets'
+        # git-token field is non-empty. kb-gitknowledgesource-sync.test.ts
+        # (the one test that would actually use this to write real commits)
+        # stays excluded from every batch in this matrix regardless.
+        NLP_MS_GIT_TOKEN: ${{ secrets.SUBMODULE_TOKEN }}
+        OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        # Optional embeddings fallback, used only when OPENAI_API_KEY is empty (run-integration-tests.sh,
+        # docs/troubleshooting.md). Unset here, so nothing changes; the CI mirror sets them to embed through
+        # Copilot (EMBEDDINGS_BASE_URL=https://api.githubcopilot.com) without an OpenAI key (#570).
+        EMBEDDINGS_API_KEY: ${{ secrets.EMBEDDINGS_API_KEY }}
+        EMBEDDINGS_BASE_URL: ${{ vars.EMBEDDINGS_BASE_URL }}
+        # Same PAT as submodule auth; already has packages:read (via
+        # write:packages) for the private ghcr.io/prageethwarnak/... qdrant
+        # test-fixture image.
+        GHCR_TOKEN: ${{ secrets.SUBMODULE_TOKEN }}
+
+    - name: Re-run failed test file on known AI-provider-transient failure (${{ matrix.name }})
+      id: rerun
+      if: steps.initial_run.outcome == 'failure'
+      # On failure above, re-run ONLY the failed test file ONCE, after the
+      # full group has already finished -- not a retry loop, not inside
+      # application code, and ONLY when the failure's own log shows a
+      # known AI-provider-transient signature. A genuine semantic/logic
+      # test failure (a real assertion bug unrelated to the AI provider)
+      # has no reason to ever pass on a bare re-run, so it is NOT retried
+      # -- doing so would waste CI time reproducing a deterministic
+      # failure and muddy the signal for whoever's debugging it.
+      #
+      # Three signatures are checked (2026-09-16 addition), because this
+      # codebase has multiple call paths that each wrap a caught internal
+      # AI SDK error (403 Forbidden, an abort/timeout, 429, 5xx, etc.)
+      # with their own literal prefix:
+      #   - "Error during investigation" -- vercel-provider.ts's
+      #     toolLoop(), used by resolveIntent/askQueries's agentic loop.
+      #   - "API error:" -- vercel-provider.ts's sendMessage() (used by
+      #     any direct free-text caller, e.g. knowledge-rerank.ts's
+      #     rerankCandidates(): `${providerType} API error: ${message}`).
+      #     NOTE: host-provider.ts's `Host API error: ...` string exists
+      #     but is only ever written into a debug/eval metrics field, never
+      #     thrown -- it does NOT actually reach this log (codex review
+      #     CR-002, PR #139). Do not assume "API error:" alone covers
+      #     HostProvider.
+      #   - "sampling error" -- host-provider.ts's actual thrown wrapper
+      #     for a caught HostProvider failure: `Host sampling error: ...`
+      #     (sendMessage()) and `Host sampling error in tool loop: ...`
+      #     (its own tool loop) both match this substring.
+      # Confirmed live 2026-09-16: a real Copilot 403 Forbidden hitting
+      # the reranking path only produced "copilot API error: Forbidden"
+      # in the log (never "Error during investigation"), so the original
+      # single-pattern grep never recognized it as transient -- this
+      # exact failure needed 4 manual reruns across 2 PRs that same day
+      # before this gap was found, defeating the whole point of this
+      # gate. Only these specific wrapper strings are matched (not, say,
+      # a bare grep for "Forbidden"), keeping this exactly as targeted as
+      # the original single-pattern check -- broadened to cover every
+      # current AI-calling shape in this codebase, not loosened to catch
+      # more failure types within any one of them.
+      #
+      # Not transient, by decision (issue #371): a knowledge-base delete-all
+      # that failed with "fetch failed" (deleteAllKnowledge in
+      # tests/integration/helpers/kb-delete-all.ts now fails the setup with
+      # that response, instead of a later 409 DUPLICATE_URI). The cause was a
+      # keep-alive race between the plugin's Qdrant client and Qdrant, and the
+      # plugin now retries that read once
+      # (packages/agentic-tools/src/qdrant/transport-retry.ts). A delete-all
+      # that still fails has failed twice in a row, so it points at a real
+      # fault (Qdrant or the plugin down, a regression), not the race. And
+      # "fetch failed" is far too broad to match here: it is what every
+      # refused or reset connection in this codebase reports. Re-running on
+      # top of the in-plugin retry would also stack two retry layers (see the
+      # 2026-09-14 note below). tests/unit/tools/integration-kb-delete-all.test.ts
+      # pins that the helper's failure message does not match this grep.
+      #
+      # 2026-09-14: an earlier attempt to fix AI-provider timeout
+      # flakiness by retrying inside toolLoopWithRetry() itself
+      # (application-layer, mid-request) was abandoned after live
+      # verification showed it stacks multiplicatively with the AI SDK's
+      # own pre-existing internal retry (generateText's maxRetries),
+      # turning one already-adequate retry layer into up to 9 total HTTP
+      # attempts and a 16+ minute hang for a single test -- worse than the
+      # original failure, and a real risk of looking like abusive traffic
+      # to Copilot's gateway (repeated back-to-back calls right after a
+      # timeout). Retrying once, later, after the whole group's other
+      # tests have already run (not immediately, not repeatedly) avoids
+      # both problems: no request-time stacking, and enough of a gap
+      # before the retry that a transient provider hiccup has likely
+      # cleared. See CLAUDE.md's CI Failure Triage section.
+      #
+      # This used to live in the SAME step as the initial run above,
+      # sharing that step's single timeout-minutes budget -- meaning a
+      # slow initial pass left the rerun with whatever time happened to be
+      # left, not a real budget of its own. Confirmed broken live
+      # 2026-09-14/15 (PR #129 run 34917761140): intent-resolution's
+      # initial pass alone took ~81 of the shared 90 minutes, and
+      # intent-edge-cases' rerun was genuinely progressing (20/21 tests
+      # passed) when the shared step timeout killed it anyway -- a
+      # transient failure that the rerun mechanism was actively in the
+      # process of correctly recovering from still failed the job, purely
+      # because it ran out of borrowed time. Splitting into its own step
+      # with its own timeout-minutes fixes this: the rerun now always gets
+      # a full, independent budget regardless of how long the initial pass
+      # took.
+      run: |
+        if grep -qE "Error during investigation|API error:|sampling error" ./tmp/integration-full.log 2>/dev/null; then
+          echo "::warning::integration-test (${{ matrix.name }}) failed with a known AI-provider-transient signature (\"Error during investigation\", \"API error:\", or \"sampling error\") -- re-running only the failed test file once now that the full group has finished (see the comment on this step in ci.yml for why this isn't an immediate/repeated retry)."
+          devbox run -- ./tests/integration/infrastructure/run-integration-tests.sh --rerun-failed --skip-cluster --skip-build
+        else
+          echo "::error::integration-test (${{ matrix.name }}) failed without a known AI-provider-transient signature -- not retrying, this looks like a genuine test/code failure."
+          exit 1
+        fi
+      # 60 minutes, independent of the initial run step's own 90-minute
+      # budget above. Sized from the same 2026-09-14/15 PR #129 run: the
+      # intent-edge-cases rerun needed at least ~37 minutes to reach 20/21
+      # tests before being cut off (borrowed time only, from what the
+      # initial 55-minute pass hadn't already used of the old shared
+      # 90-minute total) -- so a fresh 60-minute budget here comfortably
+      # covers that observed high-water mark with real headroom, following
+      # this file's established pattern of bumping generously rather than
+      # to the exact observed minimum. Revisit if a rerun is ever seen
+      # pushing close to this limit.
+      timeout-minutes: 60
+      env:
+        SKIP_DOCKER_BUILD: "true"
+        SKIP_PROMETHEUS: ${{ matrix.name != 'version' && 'true' || '' }}
+        SKIP_KYVERNO: ${{ matrix.name != 'version' && 'true' || '' }}
+        # Same exceptions as the Run step's SKIP_CNPG: the re-run of those jobs needs CNPG too.
+        SKIP_CNPG: ${{ (matrix.name != 'audit-trail-e2e' && matrix.name != 'intent-resolution-a' && matrix.name != 'intent-resolution-b' && matrix.name != 'intent-resolution-c' && matrix.name != 'intent-edge-cases' && matrix.name != 'dispatch-spent-nonce-restart' && matrix.name != 'multi-replica-mcp-and-nonce') && 'true' || '' }}
+        SKIP_JAEGER: "true"
+        # Same as the Run step: the re-run of an ai-stub failure must also use the stub.
+        AI_STUB: ${{ matrix.name == 'ai-stub' && 'true' || '' }}
+        AI_PROVIDER: ${{ vars.AI_PROVIDER }}
+        AI_MODEL: ${{ vars.AI_MODEL }}
+        AI_PROVIDER_KEY: ${{ secrets.AI_PROVIDER_KEY }}
+        AI_PROVIDER_BASE_URL: ${{ vars.AI_PROVIDER_BASE_URL }}
+        NLP_MS_GIT_TOKEN: ${{ secrets.SUBMODULE_TOKEN }}
+        OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        # Optional embeddings fallback, used only when OPENAI_API_KEY is empty (run-integration-tests.sh,
+        # docs/troubleshooting.md). Unset here, so nothing changes; the CI mirror sets them to embed through
+        # Copilot (EMBEDDINGS_BASE_URL=https://api.githubcopilot.com) without an OpenAI key (#570).
+        EMBEDDINGS_API_KEY: ${{ secrets.EMBEDDINGS_API_KEY }}
+        EMBEDDINGS_BASE_URL: ${{ vars.EMBEDDINGS_BASE_URL }}
+        GHCR_TOKEN: ${{ secrets.SUBMODULE_TOKEN }}
+
+    - name: Upload the failed run's nlp-ms pod log (${{ matrix.name }})
+      id: upload_pod_log
+      # The job log only shows the last 500 lines of the nlp-ms pod log (the
+      # runner's Step 3b dump), which in a large shard can start after the
+      # failing test's requests. On a failed initial run the runner also
+      # captures the whole retained log (capture_nlp_ms_pod_log, OpenSpec
+      # change capture-failing-request-server-log) and this uploads it. The
+      # condition keys on initial_run (masked by continue-on-error, like the
+      # rerun step above) so the evidence is kept even when the rerun then
+      # passes; !cancelled() rather than always() so a cancelled job uploads
+      # nothing. continue-on-error: the evidence must never change the job's
+      # verdict; the step below warns if it was lost. The four paths are the
+      # only file names the capture publishes (screened for CI credentials
+      # first), so nothing else under ./tmp is picked up. nlp-ms-replaced-pods.log
+      # holds the logs of nlp-ms pods a test replaced during the run (GitHub
+      # issue #305, OpenSpec change keep-kb-failure-evidence-across-ttl-and-redeploy);
+      # it exists only when one did. The name carries the
+      # run attempt because "re-run failed jobs" repeats a job in the same run.
+      # Not in the CI mirror: its artifacts are public, and the credential screen on these logs is not proven
+      # (issue #514), so a public repository must not publish them (#570). The warning step below does not
+      # run then either, because a skipped step's outcome is not 'failure'.
+      if: ${{ !cancelled() && steps.initial_run.outcome == 'failure' && github.repository != 'prageethwarnakci/nlp-ms' }}
+      continue-on-error: true
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      with:
+        name: nlp-ms-pod-log-${{ matrix.name }}-attempt-${{ github.run_attempt }}
+        path: |
+          ./tmp/nlp-ms-pod-artifact/*/nlp-ms-pod.log
+          ./tmp/nlp-ms-pod-artifact/*/nlp-ms-replaced-pods.log
+          ./tmp/nlp-ms-pod-artifact/*/nlp-ms-pod.meta
+          ./tmp/nlp-ms-pod-artifact/*/capture-stderr
+        retention-days: 7
+        if-no-files-found: ignore
+
+    - name: Warn that the pod-log artifact was not uploaded (${{ matrix.name }})
+      if: ${{ !cancelled() && steps.upload_pod_log.outcome == 'failure' }}
+      run: |
+        echo "::warning::integration-test (${{ matrix.name }}): the nlp-ms pod-log artifact was not uploaded -- the job result is unchanged, but the full pod log of the failed run is not available from this run."
+
+    - name: Upload the failed run's knowledge-ingest Job logs (${{ matrix.name }})
+      id: upload_kb_ingest_job_logs
+      # Every knowledge-base ingest of the test cluster runs as a Kubernetes Job,
+      # and only that Job's pod log has the version it claimed and its cutover
+      # decisions (GitHub issue #283, OpenSpec change
+      # close-concurrent-cutover-two-active). On a failed initial run the runner
+      # keeps the logs of the ingest Job pods still in the cluster
+      # (capture_kb_ingest_job_logs, screened for CI credentials like the pod log
+      # above) and this uploads them. Same condition, same non-fatal rule and same
+      # naming as the pod-log upload above, for the same reasons.
+      # Not in the CI mirror: its artifacts are public, and the credential screen on these logs is not proven
+      # (issue #514), so a public repository must not publish them (#570). The warning step below does not
+      # run then either, because a skipped step's outcome is not 'failure'.
+      if: ${{ !cancelled() && steps.initial_run.outcome == 'failure' && github.repository != 'prageethwarnakci/nlp-ms' }}
+      continue-on-error: true
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      with:
+        name: kb-ingest-job-logs-${{ matrix.name }}-attempt-${{ github.run_attempt }}
+        path: |
+          ./tmp/kb-ingest-job-artifact/*/kb-ingest-jobs.log
+          ./tmp/kb-ingest-job-artifact/*/kb-ingest-jobs.meta
+          ./tmp/kb-ingest-job-artifact/*/capture-stderr
+        retention-days: 7
+        if-no-files-found: ignore
+
+    - name: Warn that the knowledge-ingest Job log artifact was not uploaded (${{ matrix.name }})
+      if: ${{ !cancelled() && steps.upload_kb_ingest_job_logs.outcome == 'failure' }}
+      run: |
+        echo "::warning::integration-test (${{ matrix.name }}): the knowledge-ingest Job log artifact was not uploaded -- the job result is unchanged, but the ingest Jobs' logs of the failed run are not available from this run."
+
+  security:
+    name: Security Analysis
+    # In the CI mirror: every push and dispatch, never a pull request (the mirror is public and an outsider's
+    # pull request would run CI with no secrets and fail noisily). Everywhere else: a push only to main (the
+    # pull_request run would cover a branch, and both would run side by side if the owner ever re-enabled CI here), and
+    # every other event. See docs/dev/ci-mirror.md (#570).
+    if: github.repository == 'prageethwarnakci/nlp-ms' && github.event_name != 'pull_request'
+      || github.repository != 'prageethwarnakci/nlp-ms' && github.event_name != 'push'
+      || github.repository != 'prageethwarnakci/nlp-ms' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read           # Required to checkout code
+
+    steps:
+    # The CI mirror is public and this job checks out the private im repository, so a failing test could print its
+    # text. LOG_MASK_VALUES (a secret in the mirror, one word per line, never written in a file) lists the words to
+    # hide; each is registered here and the runner then shows it as *** in the rest of this job's log. Unset in
+    # this repository, so the step does nothing here (#570, docs/dev/ci-mirror.md).
+    - name: Hide the words in LOG_MASK_VALUES from this job's log
+      env:
+        LOG_MASK_VALUES: ${{ secrets.LOG_MASK_VALUES }}
+      run: |
+        while IFS= read -r word || [ -n "$word" ]; do
+          if [ -n "$word" ]; then
+            echo "::add-mask::$word"
+          fi
+        done <<< "$LOG_MASK_VALUES"
+
+    - name: Checkout code
+      uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      with:
+        submodules: true
+        # examples/knowledgebase/im is a private submodule; the default
+        # GITHUB_TOKEN can't authenticate cross-repo, so use a PAT with
+        # read access to it instead.
+        token: ${{ secrets.SUBMODULE_TOKEN }}
+
+    - name: Setup Node.js
+      uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+      with:
+        node-version: '24.x'
+        cache: 'npm'
+
+    - name: Install dependencies
+      run: npm ci
+
+    - name: Build project
+      run: npm run build
+
+    - name: Run dependency security audit
+      run: npx --no-install better-npm-audit audit --level moderate
+
+    # The agentic-tools plugin is its own npm package, with its own lockfile and its
+    # own image, so the root audit above never reads its dependencies (GitHub issue
+    # #370). Same tool, same level: a finding fails the job. `npm ci` checks the
+    # lockfile matches package.json; `--ignore-scripts` keeps dependency lifecycle
+    # scripts off the runner. npx finds better-npm-audit in the root node_modules
+    # installed above. tests/unit/ci/plugin-dependency-audit-step.test.ts pins this.
+    - name: Run agentic-tools plugin dependency security audit
+      working-directory: packages/agentic-tools
+      run: |
+        npm ci --ignore-scripts
+        npx --no-install better-npm-audit audit --level moderate
+
+  # ---------------------------------------------------------------------------------------------
+  # Mirror reporting (GitHub issue #570). CI runs in the mirror repository, prageethwarnakci/nlp-ms,
+  # while it is switched off for good in prageethwarnak/nlp-ms. The mirror never receives pull requests, so the
+  # result is posted back as a `mirror-ci` commit status to the same SHA in the source repository,
+  # where the pull request shows it and `gh pr checks` reads it. Both jobs are skipped everywhere
+  # except the mirror. scripts/post-mirror-ci-status.sh holds the logic (state mapping, input
+  # checks); tests/unit/ci/mirror-ci-status-script.test.ts and mirror-workflows.test.ts pin it.
+  # SOURCE_STATUS_TOKEN: a token that can write commit statuses on the source repository only.
+  # ---------------------------------------------------------------------------------------------
+  report-pending:
+    name: Report pending to the source repository
+    # Not for a pull request opened in the mirror: its commit is a merge commit with no source commit to report to.
+    if: github.repository == 'prageethwarnakci/nlp-ms' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+    - name: Checkout the scripts
+      uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      with:
+        sparse-checkout: scripts
+        persist-credentials: false
+
+    - name: Post the pending mirror-ci status
+      env:
+        GH_TOKEN: ${{ secrets.SOURCE_STATUS_TOKEN }}
+        SOURCE_REPO: prageethwarnak/nlp-ms
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: bash scripts/post-mirror-ci-status.sh pending
+
+  report-to-source:
+    name: Report the result to the source repository
+    # After report-pending as well: otherwise a pending job that is queued while the others finish quickly
+    # could post last and leave the pull request pending for good (Cross-Agent Review CR-003).
+    needs: [build, audit-test-coverage, integration-test, security, report-pending]
+    # always(): a failed or cancelled job must still be reported, or the pull request would wait forever.
+    if: ${{ always() && github.repository == 'prageethwarnakci/nlp-ms' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+    - name: Checkout the scripts
+      uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      with:
+        sparse-checkout: scripts
+        persist-credentials: false
+
+    - name: Post the final mirror-ci status
+      env:
+        GH_TOKEN: ${{ secrets.SOURCE_STATUS_TOKEN }}
+        SOURCE_REPO: prageethwarnak/nlp-ms
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        # One variable per job, so a job that did not report cannot hide behind the others (CR-004).
+        RESULT_BUILD: ${{ needs.build.result }}
+        RESULT_AUDIT: ${{ needs.audit-test-coverage.result }}
+        RESULT_INTEGRATION: ${{ needs.integration-test.result }}
+        RESULT_SECURITY: ${{ needs.security.result }}
+      run: bash scripts/post-mirror-ci-status.sh final

@@ -1,0 +1,3 @@
+`KNOWLEDGE_DEDUPLICATION_ENABLED` now accepts any casing of `false`, plus `0` and `no`, instead of only the exact lowercase string `false`.
+
+Previously the check was a single literal comparison (`!== 'false'`), so an operator who set `KNOWLEDGE_DEDUPLICATION_ENABLED=FALSE`, `False` or `0` silently left similarity-based deduplication switched **on** — the documented way to disable it appeared to have no effect. The value is now parsed by a shared `parseBooleanEnv` helper accepting `true`/`1`/`yes` and `false`/`0`/`no` case-insensitively (matching the vocabulary already used for `OTEL_TRACING_ENABLED`); an unrecognized value keeps the documented default (enabled) rather than guessing. Helm-managed deployments are unaffected — the chart already renders a lowercase boolean.

@@ -1,0 +1,5 @@
+## CI Now Runs the agentic-tools Plugin's Unit Tests
+
+The `agentic-tools` plugin is its own npm package, and its unit tests under `packages/agentic-tools/tests/unit/` (8 files, 374 tests) never ran in CI: the root `npm run test:unit` does not reach them, and the `build` job only built the plugin. The `build` job now has a "Run agentic-tools plugin unit tests" step, which installs the plugin's dependencies from its own lockfile, without running their install scripts, and runs its `npm run test:unit` after the root unit tests and before the Docker images are built. A failing plugin test fails the job. A new unit test, `tests/unit/ci/plugin-unit-tests-step.test.ts`, fails if that step is removed, can be skipped or can pass when the tests fail, or if a plugin file is added to the workflow's `paths-ignore`.
+
+One plugin test had been failing unnoticed: `server.test.ts` still expected the 16 tools PRD #66 kept, and #282 deliberately added a 17th, `vector_update_payload`. The test now expects all 17. [CONTRIBUTING.md](CONTRIBUTING.md#unit-tests) says where each unit test suite lives and how to run it. (GitHub issue #363)

@@ -1,0 +1,3 @@
+## A Typed `replaceDraft` Is Refused by `OPERATION_DIVERGENCE`, Not Overridable (#506)
+
+The natural-language guide and a unit test described a `replaceDraft` whose draft id you typed as staying overridable on a domain ambiguity. A probe through `resolveIntent` and `dispatchIntent` shows otherwise: `replace draft <id>` is read as the activation of an existing draft, so the `replaceDraft` answer carries `OPERATION_DIVERGENCE` and `override: true` is refused with `HOLD_NOT_OVERRIDABLE`. The guide now says so, and the unit test no longer lists `replaceDraft` among the overridable rows but asserts the real refusal reason in its own case. Documentation and test only; no code, API or behaviour change.

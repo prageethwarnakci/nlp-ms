@@ -1,0 +1,202 @@
+{
+  "description": "The nlp-ms server container's embeddings env entries (names matching ^EMBEDDINGS_, ^CUSTOM_EMBEDDINGS_ or ^OPENAI_API_KEY$), sorted by name, as `helm template test-release ./charts` rendered them before the nlp-ms.embeddingsEnv refactor (task 1.2 of openspec/changes/archive/2026-12-08-kb-sync-embeddings-fallback). Every combination is rendered with `knowledgeSyncSet` plus its own `set`, each value passed as one --set.",
+  "recordedFrom": "f83a8edf, charts/ unmodified, helm v3.20.2+gv3.20.2",
+  "knowledgeSyncSet": [
+    "knowledgeSync.enabled=true",
+    "knowledgeSync.sources[0].name=company-operations",
+    "knowledgeSync.sources[0].repository.url=https://github.com/example/kb",
+    "knowledgeSync.sources[0].repository.secretRef.name=nlp-ms-secrets",
+    "knowledgeSync.sources[0].repository.secretRef.key=git-token",
+    "knowledgeSync.sources[0].basePath=baseline/nlp-kb",
+    "knowledgeSync.sources[0].schedule=0 */6 * * *"
+  ],
+  "combinations": [
+    {
+      "name": "default",
+      "set": [],
+      "serverEmbeddingsEnv": [
+        {
+          "name": "CUSTOM_EMBEDDINGS_API_KEY",
+          "valueFrom": {
+            "secretKeyRef": {
+              "name": "nlp-ms-secrets",
+              "key": "custom-embeddings-api-key",
+              "optional": true
+            }
+          }
+        },
+        {
+          "name": "EMBEDDINGS_PROVIDER",
+          "value": "openai"
+        },
+        {
+          "name": "OPENAI_API_KEY",
+          "valueFrom": {
+            "secretKeyRef": {
+              "name": "nlp-ms-secrets",
+              "key": "openai-api-key",
+              "optional": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "embeddings-base-url",
+      "set": [
+        "ai.embeddings.baseURL=https://embeddings.example.test"
+      ],
+      "serverEmbeddingsEnv": [
+        {
+          "name": "CUSTOM_EMBEDDINGS_API_KEY",
+          "valueFrom": {
+            "secretKeyRef": {
+              "name": "nlp-ms-secrets",
+              "key": "custom-embeddings-api-key",
+              "optional": true
+            }
+          }
+        },
+        {
+          "name": "EMBEDDINGS_BASE_URL",
+          "value": "https://embeddings.example.test"
+        },
+        {
+          "name": "EMBEDDINGS_PROVIDER",
+          "value": "openai"
+        },
+        {
+          "name": "OPENAI_API_KEY",
+          "valueFrom": {
+            "secretKeyRef": {
+              "name": "nlp-ms-secrets",
+              "key": "openai-api-key",
+              "optional": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "local-embeddings",
+      "set": [
+        "localEmbeddings.enabled=true"
+      ],
+      "serverEmbeddingsEnv": [
+        {
+          "name": "CUSTOM_EMBEDDINGS_API_KEY",
+          "value": "local-embeddings-no-key-required"
+        },
+        {
+          "name": "CUSTOM_EMBEDDINGS_BASE_URL",
+          "value": "http://test-release-local-embeddings.default.svc.cluster.local:8080/v1"
+        },
+        {
+          "name": "EMBEDDINGS_DIMENSIONS",
+          "value": "384"
+        },
+        {
+          "name": "EMBEDDINGS_PROVIDER",
+          "value": "openai"
+        },
+        {
+          "name": "OPENAI_API_KEY",
+          "valueFrom": {
+            "secretKeyRef": {
+              "name": "nlp-ms-secrets",
+              "key": "openai-api-key",
+              "optional": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "custom-endpoint",
+      "set": [
+        "ai.customEndpoint.enabled=true",
+        "ai.customEndpoint.baseURL=https://llm.example.test/v1",
+        "ai.customEndpoint.embeddingsBaseURL=https://custom-embeddings.example.test/v1",
+        "ai.customEndpoint.embeddingsModel=custom-embed",
+        "ai.customEndpoint.embeddingsDimensions=768"
+      ],
+      "serverEmbeddingsEnv": [
+        {
+          "name": "CUSTOM_EMBEDDINGS_API_KEY",
+          "valueFrom": {
+            "secretKeyRef": {
+              "name": "nlp-ms-secrets",
+              "key": "custom-embeddings-api-key",
+              "optional": true
+            }
+          }
+        },
+        {
+          "name": "CUSTOM_EMBEDDINGS_BASE_URL",
+          "value": "https://custom-embeddings.example.test/v1"
+        },
+        {
+          "name": "EMBEDDINGS_DIMENSIONS",
+          "value": "768"
+        },
+        {
+          "name": "EMBEDDINGS_MODEL",
+          "value": "custom-embed"
+        },
+        {
+          "name": "EMBEDDINGS_PROVIDER",
+          "value": "openai"
+        },
+        {
+          "name": "OPENAI_API_KEY",
+          "valueFrom": {
+            "secretKeyRef": {
+              "name": "nlp-ms-secrets",
+              "key": "openai-api-key",
+              "optional": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "custom-endpoint-and-local-embeddings",
+      "set": [
+        "ai.customEndpoint.enabled=true",
+        "ai.customEndpoint.baseURL=https://llm.example.test/v1",
+        "ai.customEndpoint.embeddingsBaseURL=https://custom-embeddings.example.test/v1",
+        "ai.customEndpoint.embeddingsModel=custom-embed",
+        "ai.customEndpoint.embeddingsDimensions=768",
+        "localEmbeddings.enabled=true"
+      ],
+      "serverEmbeddingsEnv": [
+        {
+          "name": "CUSTOM_EMBEDDINGS_API_KEY",
+          "value": "local-embeddings-no-key-required"
+        },
+        {
+          "name": "CUSTOM_EMBEDDINGS_BASE_URL",
+          "value": "http://test-release-local-embeddings.default.svc.cluster.local:8080/v1"
+        },
+        {
+          "name": "EMBEDDINGS_DIMENSIONS",
+          "value": "384"
+        },
+        {
+          "name": "EMBEDDINGS_PROVIDER",
+          "value": "openai"
+        },
+        {
+          "name": "OPENAI_API_KEY",
+          "valueFrom": {
+            "secretKeyRef": {
+              "name": "nlp-ms-secrets",
+              "key": "openai-api-key",
+              "optional": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

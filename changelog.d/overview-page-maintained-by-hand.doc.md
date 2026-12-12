@@ -1,0 +1,3 @@
+## Tool Overview Page Says It Is Maintained by Hand
+
+`docs/ai-engine/tools/overview.md` claimed its tool list was generated from the tool registry (`src/interfaces/mcp.ts`). Nothing generates it, and nothing checks its tool list, descriptions or read-only flags (no script, workflow or `package.json` entry references the page; the `doc-code-paths` test only checks the paths, links and anchors it cites), so the sentence now says it is maintained by hand and when to update it. The `write-docs` and `nlp-write-docs` skills and `docs/CLAUDE.md` say the same, the `manageKnowledge` entry lists all six operations, and the MCP and AI-engine index pages no longer call the list kept in sync or source-verified (issue #551).

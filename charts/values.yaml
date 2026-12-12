@@ -1,0 +1,750 @@
+# Global annotations applied to ALL Kubernetes resources
+# Use for tools like Reloader, compliance requirements, or consistent metadata
+annotations: {}
+# Example - uncomment and modify:
+# annotations:
+#   reloader.stakater.com/auto: "true"
+#   company.com/managed-by: "platform-team"
+
+# Application image configuration
+image:
+  repository: ghcr.io/prageethwarnak/nlp-ms  # Container image repository
+  tag: "1.0.0"                   # Container image tag - set by CI pipeline during release
+
+# Number of nlp-ms server pods: a whole number of at least 0 (GitHub issues #350 and #406; OpenSpec change
+# lift-single-replica-guard).
+# - Above 1 the chart renders only when Postgres is configured (postgres.enabled, or postgres.external.host). That is
+#   what makes the chart set POSTGRES_HOST and SPENT_NONCE_STORE=postgres, so spent dispatch tokens and verdicts are
+#   kept in the shared audit Postgres, and a POSTGRES_* setting that goes missing makes the server refuse dispatch
+#   writes (SPENT_NONCE_STORE_UNAVAILABLE) instead of falling back to memory (GitHub issue #421). With no Postgres the
+#   chart sets neither, and they are kept per process (src/tools/confirmation-tokens.ts), so one resolve result could
+#   send one write per replica within the token lifetime (900 s by default), and the render fails.
+# - Above 1 the chart also sets MCP_STATELESS_FALLBACK=true on the server container. MCP sessions are held per pod and
+#   the chart sets no session affinity, so a follow-up request that reaches a replica which does not hold the session
+#   is served by that replica instead of refused (src/interfaces/mcp.ts). At 0 or 1 the variable is not set.
+# - Above 1, extraEnv may not define MCP_STATELESS_FALLBACK, SPENT_NONCE_STORE or POSTGRES_HOST in any form: extraEnv
+#   is appended last, so it would win; SPENT_NONCE_STORE=memory would give each replica its own store, and an empty
+#   POSTGRES_HOST (or a valueFrom or $(VAR) that resolves to one) makes the server refuse dispatch writes.
+#   Set the host through postgres.external.host, which must be a literal: Kubernetes expands $(VAR) in it from an
+#   earlier variable. At 0 or 1 none of this applies, and an extraEnv SPENT_NONCE_STORE=memory is your choice.
+# - The chart has no autoscaler and cannot stop one. kubectl scale, an HPA of your own, or a variable set on the
+#   Deployment outside the chart bypass these checks; without Postgres they still allow one write per replica, and
+#   the fallback is not on unless you set it.
+# - Known limitations above 1 (per pod): a pod whose plugin discovery gave up has no plugin tools until it restarts;
+#   the embedding circuit breaker is per pod; the version tool's visualization session file lives on that pod's
+#   disk; and a request served for a session another pod holds has no mcp.client in its spans. A terminated
+#   session's id is served, not refused with 404, and a notifications/cancelled for a request another request
+#   started has no effect. Design D2 and D4 of OpenSpec change lift-single-replica-guard list them in full.
+replicaCount: 1
+
+# Resource configuration of the server pod. The Jobs and CronJobs have their own: auditRetention.resources,
+# knowledgeReconcile.resources and knowledgeSync.resources, and knowledge.ingestionJob.resources for the Job the server
+# creates for each knowledge ingest; so do cache.resources (Redis) and postgres.resources (CNPG).
+# ephemeral-storage counts what the pod writes to the node's disk: its container's files, its logs and its emptyDirs, which
+# have a size limit of their own (emptyDirSizeLimit, below, 1.75Gi in all). Past the limit the kubelet evicts the pod and the
+# Deployment starts another, with empty emptyDirs. The limit is above the emptyDirs' sum, so a volume's own limit trips first
+# and the event names it, with room for logs; the request is only what the scheduler reserves on the node (GitHub issue #425,
+# PR #588 review).
+resources:
+  requests:
+    memory: "512Mi"  # Minimum memory required
+    cpu: "200m"      # Minimum CPU required
+    ephemeral-storage: "256Mi"  # Minimum node disk reserved
+  limits:
+    memory: "2Gi"    # Maximum memory allowed
+    cpu: "1000m"     # Maximum CPU allowed
+    ephemeral-storage: "3Gi"    # Maximum node disk: files, logs and emptyDirs, past which the pod is evicted
+
+# Size limit of each emptyDir the server pod mounts, all scratch space that a restart empties (GitHub issue #425, PR #588 review).
+# Past a limit the kubelet evicts the pod. The numbers bound a runaway writer; they are not expected use. Measured: one
+# version-tool session file is 3173 bytes and nothing prunes them, so 256Mi holds about 84000 calls; a debug prompt and response
+# pair is a few tens of KB (the largest prompt template is 22 KB) and is written only with DEBUG_NLP_MS=true, as is the
+# evaluation dataset line; the server writes nothing to /tmp. A key set to null leaves that emptyDir without a limit. The KB-sync
+# pods have knowledgeSync.tmpSizeLimit. A size is a Kubernetes quantity (256Mi, 1Gi) or a number of bytes; anything else fails
+# the render and names the key. The Qdrant subchart's two emptyDirs have no limit (its StatefulSet has no value for it, #612).
+emptyDirSizeLimit:
+  sessions: 256Mi   # /app/sessions
+  app-tmp: 1Gi      # /app/tmp
+  app-eval: 256Mi   # /app/eval
+  tmp: 256Mi        # /tmp
+
+# Pod and container security context of every pod built from the nlp-ms image (GitHub issue #425): the server, the
+# audit-retention CronJob and the migrate hook Job, the KB-reconcile CronJob, the KB-sync CronJobs and hook Jobs, and the
+# Job the server creates for each knowledge ingest (GitHub issue #584). The chart does not render that Job, so it hands the
+# server the two contexts as JSON in the env variables KNOWLEDGE_INGESTION_POD_SECURITY_CONTEXT and
+# KNOWLEDGE_INGESTION_CONTAINER_SECURITY_CONTEXT, and the server puts them on each Job it creates (a context set to null,
+# or one whose every key is null, sets no variable and the Job has none). With
+# these defaults each runs as a non-root user (the numeric USER of the image, see the Dockerfile: change the ids here
+# only together with it), cannot gain privileges, has every Linux capability dropped, uses the runtime's default seccomp
+# profile and has a read-only root filesystem. The paths a pod writes are emptyDir mounts, set by the chart whatever
+# readOnlyRootFilesystem says: the server writes /app/sessions (NLP_MS_SESSION_DIR: it exits at startup if it cannot
+# write there), /app/tmp and /app/eval (the debug files and the evaluation datasets DEBUG_NLP_MS=true writes) and /tmp; the
+# KB-sync pods clone the repository into /tmp; the audit-retention, migrate, KB-reconcile and ingest Job pods write nothing
+# (so the ingest Job needs no emptyDir or other writable volume; the optional corporate-CA ConfigMap mount, when
+# corporateCa.configMapName is set, is read-only). A server
+# whose NLP_MS_SESSION_DIR you set to another path (extraEnv) has no emptyDir there: set readOnlyRootFilesystem to false.
+# Each field can be overridden on its own. A key set to null is removed, whether or not this file defines it, and the whole
+# value set to null renders no block. A platform that assigns the IDs itself and refuses a fixed one (OpenShift's restricted
+# SCC) needs every fixed ID the chart sets removed, each by null: podSecurityContext.runAsUser and .runAsGroup,
+# cache.podSecurityContext.runAsUser (999, Redis), and plugins.agentic-tools.podSecurityContext.runAsUser and .runAsGroup
+# (10001); the Qdrant subchart sets IDs of its own (qdrant.podSecurityContext, qdrant.containerSecurityContext), as it did
+# before. agentic-tools then runs as an ID its image's /etc/passwd lacks, so HOME is `/` and kubectl's cache directory is not
+# writable (shown with docker run); kubectl ignores that for `get` (shown against a fake API server), as it does on a
+# read-only root filesystem.
+# A value that is not a map, an ID that is not a whole number from 0 to 2147483647, a flag that is not true or false, or
+# runAsUser 0 with runAsNonRoot true, within one context or across the pod's and the container's (a container's own field
+# overrides the pod's), fails the render and names the key.
+# The default for the pods the chart does not build is under pluginDefaults, plugins, localEmbeddings and cache. The CNPG
+# Postgres pods get the operator's own restricted context (the chart sets none). The Qdrant subchart's pod sets its own
+# (qdrant.podSecurityContext and qdrant.containerSecurityContext, with the capabilities dropped and the seccomp profile set here, and
+# no init container, qdrant.updateVolumeFsOwnership), but its `helm test` Pod has no context the chart can set (#612).
+# `helm upgrade --reuse-values` of a release of this chart installed directly keeps the values of the release you upgrade
+# from and so none of these keys (Redis keeps its old requests and limits): use --reset-then-reuse-values, or pass the
+# values file again. A release of the umbrella chart nlp-ms-stack, which has this chart as a subchart, gets the new defaults
+# for every key its old values lack, with or without --reuse-values.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# Secrets configuration
+secrets:
+  name: nlp-ms-secrets               # Name of the Kubernetes Secret resource
+  auth:
+    keyName: auth-token             # Key name within the secret for Bearer token auth
+    token: ""                       # Auth token value (only needed if chart should create the secret)
+  anthropic:
+    keyName: anthropic-api-key      # Key name within the secret (Anthropic only — takes precedence over aiProviderKeyName)
+    apiKey: ""                      # API key value (only needed if chart should create the secret)
+  openai:
+    keyName: openai-api-key         # Key name within the secret (used for OpenAI embeddings)
+    apiKey: ""                      # API key value (only needed if chart should create the secret)
+  aiProviderKeyName: ai-provider-key  # Key name within the secret for the universal AI provider key — used for all non-Anthropic providers (DeepSeek, xAI, Google, Kimi, Copilot, custom, OpenRouter, etc.)
+  aiProviderKey: ""                  # API key value (only needed if chart should create the secret)
+  customEmbeddings:
+    keyName: custom-embeddings-api-key  # Key name within the secret for custom embeddings endpoint
+    apiKey: ""                      # API key value (only needed if chart should create the secret)
+  dispatchToken:
+    keyName: dispatch-token-secret  # Key name within the secret for signing dispatch confirmation tokens (DISPATCH_TOKEN_SECRET)
+    token: ""                       # Signing secret value (only needed if chart should create the secret)
+  icMsBearerToken:
+    keyName: ic-ms-bearer-token     # Key name within the secret for IC-MS proxy/dispatch auth (IC_MS_BEARER_TOKEN)
+    token: ""                       # Bearer token value (only needed if chart should create the secret)
+  idMsBearerToken:
+    keyName: id-ms-bearer-token     # Key name within the secret for ID-MS proxy/dispatch auth (ID_MS_BEARER_TOKEN)
+    token: ""                       # Bearer token value (only needed if chart should create the secret)
+
+# ServiceAccount configuration
+serviceAccount:
+  create: true                      # Create a ServiceAccount
+  name: ""                          # ServiceAccount name override (generated if empty)
+
+# Ingress configuration
+# NOTE: Mutually exclusive with gateway.enabled - only one can be enabled
+ingress:
+  enabled: false                    # Create Ingress resource
+  className: nginx                  # Ingress class name
+  host: nlp-ms.127.0.0.1.nip.io     # Ingress hostname
+  # Annotations required for HTTP transport with SSE (Server-Sent Events)
+  # If using different className, update annotations for your ingress controller:
+  # - Traefik: traefik.ingress.kubernetes.io/service.sticky.cookie.httponly: "true"
+  # - HAProxy: haproxy.org/timeout-http-request: "3600s"
+  # - AWS ALB: alb.ingress.kubernetes.io/target-group-attributes: idle_timeout.timeout_seconds=3600
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"    # Allow long-running SSE connections
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"    # Allow long-running SSE connections
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"        # Disable buffering for real-time streaming
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off" # Disable request buffering for real-time streaming
+    # Max request body: not set here on purpose. The chart sets
+    # nginx.ingress.kubernetes.io/proxy-body-size to the server's own body cap,
+    # 6 x knowledge.validation.maxContentLength + 1 MiB, in bytes (63963136 with
+    # the defaults), and raises it with the content limit. Why 6: a JSON encoder
+    # may write a character as a 6-byte \uXXXX escape. The 1 MiB holds the uri,
+    # the metadata and the JSON framing. To set it yourself, here or in the
+    # global annotations (either wins), use at least that cap, or the edge
+    # answers 413 to ingests the server accepts. For example:
+    # nginx.ingress.kubernetes.io/proxy-body-size: "63963136"
+  tls:
+    enabled: false                  # Enable TLS/HTTPS
+    secretName: ""                  # TLS secret name (generated if empty when enabled)
+    clusterIssuer: ""               # cert-manager ClusterIssuer name (e.g., "letsencrypt")
+
+# Gateway API configuration (Kubernetes 1.26+)
+# NOTE: Mutually exclusive with ingress.enabled - only one can be enabled
+# Requires Gateway API CRDs pre-installed in cluster
+#
+# RECOMMENDED: Reference existing Gateway (platform team manages Gateway infrastructure)
+# Example:
+#   gateway:
+#     name: "cluster-gateway"          # Reference existing Gateway
+#     namespace: "gateway-system"      # Optional: Gateway namespace (if in different namespace)
+#
+# ALTERNATIVE: Create Gateway for development/testing (with -http suffix to prevent naming collisions)
+# Example:
+#   gateway:
+#     create: true                     # Create Gateway resource
+#     className: "istio"               # GatewayClass name required when create=true
+gateway:
+  # Reference mode: Specify name of existing Gateway resource (RECOMMENDED)
+  # When set, HTTPRoute will reference this Gateway. Gateway must exist before deployment.
+  # Leave empty when using create mode.
+  name: ""                          # Gateway name to reference (e.g., "cluster-gateway")
+  
+  # Optional: Gateway namespace for cross-namespace references
+  # Only used when 'name' is set. Requires ReferenceGrant in Gateway namespace.
+  # Leave empty if Gateway is in same namespace as this chart.
+  namespace: ""                     # Gateway namespace (e.g., "gateway-system")
+  
+  # Creation mode: Create a new Gateway resource (for development/testing only)
+  # When true, creates Gateway with name "<fullname>-http" to prevent kGateway naming collisions.
+  # Requires 'className' to be set. Not recommended for production (use reference mode instead).
+  create: false                     # Create Gateway resource (false = reference mode)
+  
+  # GatewayClass name - REQUIRED when create=true, ignored when referencing existing Gateway
+  className: ""                     # GatewayClass name (e.g., "istio", "envoy-gateway", "gke-l7-global-external-managed")
+  
+  # Annotations for integration with external-dns, cert-manager, etc.
+  # Only used when create=true. For existing Gateways, configure annotations on the Gateway resource directly.
+  # Example for external-dns: external-dns.alpha.kubernetes.io/hostname: "nlp-ms.example.com"
+  annotations: {}
+  
+  # Listener configuration - only used when create=true
+  # For existing Gateways, listeners are already configured on the Gateway resource.
+  listeners:
+    http:
+      enabled: true                 # Enable HTTP listener on port 80
+      hostname: ""                  # Optional: hostname for HTTP listener (e.g., "nlp-ms.example.com")
+    https:
+      enabled: false                # Enable HTTPS listener on port 443
+      hostname: ""                  # Optional: hostname for HTTPS listener (e.g., "nlp-ms.example.com")
+      secretName: ""                # TLS secret name (generated if empty: <fullname>-tls)
+      # Optional: certificateRefs for advanced TLS configuration
+      # Useful for cert-manager integration or cross-namespace secrets (requires ReferenceGrant)
+      # certificateRefs:
+      # - kind: Secret
+      #   name: nlp-ms-tls
+      #   # Optional: group (defaults to core for Secret)
+      #   # Optional: namespace (for cross-namespace references, requires ReferenceGrant)
+      certificateRefs: []
+  
+  # Timeouts for SSE streaming support (GEP-1742)
+  # Applied to HTTPRoute rules for both reference and create modes
+  timeouts:
+    request: "3600s"                # Request timeout (supports SSE streaming)
+    backendRequest: "3600s"         # Backend request timeout
+
+# AI Provider configuration
+ai:
+  provider: ""                      # REQUIRED: Set via env var AI_PROVIDER (anthropic, anthropic_haiku, openai, google, deepseek, etc)
+  model: ""                         # Optional: sets the server's AI_MODEL (e.g. deepseek-v4-flash for deepseek, claude-opus-4-6 for anthropic_opus). When empty the deployment template falls back to claude-haiku-4-5-20251001 for EVERY provider (anthropic and anthropic_opus included), so set it whenever you want a different model: always for a non-Anthropic provider, where that Claude id is usually not a valid model name, and for anthropic_opus
+  baseURL: ""                       # Optional: Set via env var AI_PROVIDER_BASE_URL for custom endpoints
+
+  # Embedding provider configuration — OpenAI text-embedding-3-small is the system default
+  embeddings:
+    provider: openai                # Embedding provider type (openai, google, amazon_bedrock)
+    baseURL: ""                          # Optional: embedding API base URL override (leave empty to use provider's native endpoint)
+
+  # Custom endpoint configuration for self-hosted or alternative SaaS providers (PRD #194)
+  customEndpoint:
+    enabled: false                  # Enable custom endpoint
+    baseURL: ""                     # Custom LLM endpoint URL - MUST include /v1 suffix for OpenAI-compatible APIs (e.g., "http://ollama-service:11434/v1")
+    embeddingsBaseURL: ""           # Optional: custom embeddings endpoint URL (if different from LLM endpoint, also requires /v1 suffix)
+    embeddingsModel: ""             # Optional: custom embeddings model name (e.g., "nomic-embed-text" for Ollama, defaults to "text-embedding-3-small" for OpenAI)
+    embeddingsDimensions: ""        # Optional: custom embeddings dimensions (e.g., "768" for nomic-embed-text, defaults to "1536" for OpenAI)
+
+  # Examples (commented out):
+  # Example 1: Ollama (self-hosted) - IMPORTANT: Include /v1 suffix
+  # ai:
+  #   provider: openai
+  #   model: "llama3.1:70b"
+  #   customEndpoint:
+  #     enabled: true
+  #     baseURL: "http://ollama-service:11434/v1"  # /v1 suffix is REQUIRED
+  #
+  # Example 2: Azure OpenAI (SaaS)
+  # ai:
+  #   provider: openai
+  #   model: "gpt-4o"
+  #   customEndpoint:
+  #     enabled: true
+  #     baseURL: "https://YOUR_RESOURCE.openai.azure.com/openai/deployments/YOUR_DEPLOYMENT"
+  #
+  # Example 3: vLLM (self-hosted) - IMPORTANT: Include /v1 suffix
+  # ai:
+  #   provider: openai
+  #   model: "meta-llama/Llama-3.1-70B-Instruct"
+  #   customEndpoint:
+  #     enabled: true
+  #     baseURL: "http://vllm-service:8000/v1"  # /v1 suffix is REQUIRED
+  #
+  # Note: OpenAI-compatible endpoints (Ollama, vLLM, LocalAI) REQUIRE the /v1 suffix.
+  # Without it, API calls will fail with 404 Not Found errors.
+  # Custom endpoints must support OpenAI-compatible API and models must
+  # support 8K+ output tokens for reliable YAML generation.
+
+# Knowledge Base configuration
+knowledge:
+  # Deduplication: Detects duplicate/similar content and rejects it
+  # (always hybrid — exact-URI match plus vector similarity)
+  deduplication:
+    enabled: true                     # Enable similarity detection
+    similarityThreshold: 0.90          # Content similarity threshold (0.0-1.0, 0.90 = 90% match)
+
+  # URI validation: namespace prefix is always required (format "namespace:identifier")
+  uri:
+    namespacePattern: "^[a-z0-9-]+:[a-zA-Z0-9/_\\-\\.]+$"  # Regex for valid URIs
+
+  # Content validation: Prevent trivial/low-quality documents. Whitespace-only
+  # content is always rejected. Bounds are character counts (not bytes); tune
+  # higher for large docs / SaaS vector DBs. Both apply to the REST and the MCP
+  # ingest. The server's request body cap and the ingress proxy-body-size the
+  # chart derives (see ingress.annotations) follow maxContentLength.
+  validation:
+    minContentLength: 50                # Minimum characters (after trimming)
+    maxContentLength: 10485760          # Maximum characters (~10 MB of ASCII text)
+
+  # The Job the server creates for each knowledge ingest (GitHub issue #584). The chart does not render it: the server builds it
+  # when a document is ingested. `resources` are the requests and limits of its container, handed to the server as JSON in
+  # KNOWLEDGE_INGESTION_RESOURCES. Its pod and container security contexts are the top-level podSecurityContext and
+  # securityContext above. The numbers are the KB-reconcile CronJob's (knowledgeReconcile.resources): the same image and the same
+  # code, one-shot work on one document that waits on HTTP calls. They are a bound, not a measurement: no ingest's memory has been
+  # measured, so raise them here if a large document ends in a Failed Job (an out-of-memory kill). The CPU request stays small on
+  # purpose: ingests can run in parallel, and a Job the scheduler cannot place waits inside the ingest's 600 s timeout. The
+  # server's own `resources` are not reused (they are sized for the server, and include ephemeral-storage for its emptyDirs); no
+  # ephemeral-storage is set because the Job writes no file. A key set to null is removed, and the whole value set to null leaves
+  # the Job without resources; a value that is not a map fails the render and names the key.
+  ingestionJob:
+    resources:
+      requests:
+        cpu: "50m"
+        memory: "128Mi"
+      limits:
+        cpu: "500m"
+        memory: "1Gi"
+
+# MCP server session handling (src/interfaces/mcp.ts; OpenSpec change harden-mcp-session-handling).
+mcp:
+  # The most MCP sessions ONE POD holds (MCP_MAX_SESSIONS). A session costs about 42 KiB of heap (measured on an empty
+  # session, GitHub #438), so the default 10000 is about 410 MiB, a fifth of resources.limits.memory above. An `initialize`
+  # past the cap is refused with 503 and `Retry-After`; sessions already held keep working and a closed or reaped session
+  # frees its slot (a refusal, not an eviction: evicting would let a flood push real clients out). With N replicas the
+  # deployment holds up to N times this. Lower it for a pod with less memory or heavier sessions. It must be a whole
+  # number of at least 1 (a number, or a string of digits, read as decimal: "010" is 10): the chart refuses to render
+  # anything else, so 2.5 or 10k is never read as 2 or 0. (A MCP_MAX_SESSIONS set outside the chart is checked by the server instead: it ignores a value
+  # that is not a positive integer, logs a warning and uses 10000.)
+  maxSessions: 10000
+
+# Intent resolution configuration
+intent:
+  # AI tool-loop controls: the loop is demand-driven — it stops the moment
+  # the model returns a final answer with no more knowledge-base search
+  # calls, so this cap only matters for the worst case that never converges.
+  # Evaluation data (68 real intents from the integration test suite): min=1,
+  # median=3, p95=5, max=5 iterations. Raise this for environments with
+  # harder/broader domains than the eval covered; lower it to tighten
+  # worst-case latency/cost.
+  toolLoop:
+    maxIterations: 8                    # Maximum AI tool-loop iterations (default: 8)
+
+  # Intent Creation/Definition Microservice connectivity for the dispatch
+  # write path (POST /api/v1/nlp/dispatches and the /intentManagement/v5/*
+  # proxy routes). Empty by default. With a URL empty (GitHub issue #328,
+  # fail closed; before it, a dispatch went to http://localhost:3000):
+  #   - resolveIntent does not read either URL: dispatch.ready and the
+  #     confirmation token are the same as when both are set.
+  #   - dispatchIntent refuses the call with status "error" and
+  #     BASE_URL_NOT_CONFIGURED, naming the variable to set, before it
+  #     builds any request, preview or token; nothing is sent, and the
+  #     audit row records the refusal. There is no default URL. An ID-MS
+  #     operation uses idMsBaseUrl, else icMsBaseUrl; an IC-MS operation
+  #     uses icMsBaseUrl only.
+  #   - The proxy routes answer 503 "Upstream service not configured". An
+  #     ID-MS route does not fall back to icMsBaseUrl.
+  # Set both for any environment that dispatches.
+  dispatch:
+    icMsBaseUrl: ""                     # IC-MS base URL, e.g. http://stub-ic-ms.stub-services.svc.cluster.local:3000
+    idMsBaseUrl: ""                     # ID-MS base URL, e.g. http://stub-id-ms.stub-services.svc.cluster.local:3001
+
+# Web UI integration (PRD #317: Query Visualization)
+# When configured, query tool responses include a visualizationUrl that opens
+# rich visualizations in the Web UI (resource topology, relationships, health)
+webUI:
+  baseUrl: ""                         # Web UI base URL (e.g., "https://nlp-ms-ui.example.com")
+                                      # When set, query responses include visualizationUrl field
+                                      # Format: {baseUrl}/v/{sessionId}
+
+# Additional environment variables (optional)
+# Use this to add any custom environment variables to the MCP server
+# Example use cases: tracing configuration, custom integrations, feature flags, telemetry
+extraEnv: []
+  # Plugin discovery outside Kubernetes:
+  # - name: NLP_MS_PLUGINS_CONFIG
+  #   value: '[{"name":"agentic-tools","url":"http://localhost:8080","required":true}]'
+  #
+  # OpenTelemetry tracing (OTLP → Jaeger):
+  # Requires Jaeger (or other OTLP collector) deployed in the cluster.
+  # Deploy Jaeger: kubectl apply -f https://raw.githubusercontent.com/jaegertracing/kubernetes/v1.60/main/...
+  # or see docs/ai-engine/operations/observability.md for the all-in-one quickstart.
+  # - name: OTEL_TRACING_ENABLED
+  #   value: "true"
+  # - name: OTEL_EXPORTER_TYPE
+  #   value: "otlp"                   # "otlp" sends traces to Jaeger's OTLP endpoint
+  # - name: OTEL_EXPORTER_OTLP_ENDPOINT
+  #   value: "http://jaeger.nlp-ms.svc.cluster.local:4318/v1/traces"
+  # - name: OTEL_SERVICE_NAME
+  #   value: "nlp-ms-mcp"
+  # - name: OTEL_SAMPLING_PROBABILITY
+  #   value: "1.0"                   # 0.0–1.0; reduce for high-throughput deployments
+  #
+  # Telemetry (PRD #329): Anonymous usage analytics, enabled by default
+  # - name: NLP_MS_TELEMETRY
+  #   value: "false"                 # Set to "false" to disable telemetry
+  # - name: NLP_MS_POSTHOG_HOST
+  #   value: "https://your-posthog.example.com"  # Self-hosted PostHog (optional)
+
+# Corporate TLS-intercepting proxy CA (optional)
+# Set when outbound calls to AI/embedding providers fail with
+# "self-signed certificate in certificate chain" — the pod's Node.js trust
+# store doesn't have your network's MITM proxy root (e.g. Netskope,
+# Zscaler). Point at a pre-created ConfigMap holding the CA bundle; the
+# chart mounts it and sets NODE_EXTRA_CA_CERTS. Scalar (not an array) so it
+# survives `helm upgrade --reuse-values` without wiping other overrides.
+corporateCa:
+  configMapName: ""              # e.g. "nlp-ms-corporate-ca"
+  key: "corporate-ca.pem"        # key inside the ConfigMap holding the PEM bundle
+
+# Qdrant Vector Database
+qdrant:
+  enabled: true                     # Deploy Qdrant as dependency (false = use external)
+  image:
+    repository: qdrant/qdrant       # Qdrant image repository
+    tag: v1.15.5                    # Qdrant image tag
+  external:
+    url: ""                         # External Qdrant URL (required when enabled=false)
+    apiKey: ""                      # External Qdrant API key (optional)
+  # Security of the Qdrant StatefulSet, which the vendored subchart (charts/charts/qdrant-*.tgz) renders (GitHub issue #585).
+  # The subchart's own defaults already run the container as UID 1000, GID 2000, non-root, without privilege escalation and
+  # with a read-only root filesystem, and give the pod fsGroup 3000. Helm merges the maps below into them key by key, so each
+  # key can be set or removed (null) on its own. Together they meet the Pod Security Standards `restricted` profile for the pod
+  # as the chart renders it, with the `helm test` Pod as the one exception. A container you add with qdrant.sidecarContainers is
+  # rendered as you give it (the subchart applies containerSecurityContext to the Qdrant container only), so it needs a
+  # restricted securityContext of its own.
+  containerSecurityContext:
+    capabilities:
+      drop: [ALL]
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  # The subchart's default, true, adds an init container, `ensure-dir-ownership`, that runs `chown -R 1000:3000` on the data
+  # and snapshot volumes. The image starts as root and the init container has no securityContext, so it ran as root with the
+  # default capability set and privilege escalation allowed. It cannot be hardened: as root with every capability dropped its
+  # chown fails ("Operation not permitted", shown with docker run), so the restricted profile needs it gone. The pod relies on
+  # its fsGroup instead: for a volume whose driver applies it, the kubelet sets the group 3000 on the volume's files, with group
+  # read and write and, on directories, the setgid bit, which is enough for UID 1000. Shown with docker run on a volume left
+  # that way (root:3000, setgid): Qdrant with every capability dropped, no-new-privileges, a read-only root filesystem and the
+  # default seccomp profile created a collection and a snapshot and kept its points over a restart, and did the same over data
+  # an earlier Qdrant running as root had written, once that data's group was 3000. Storage that does not apply fsGroup (an NFS
+  # or CSI volume whose driver leaves ownership alone) gives a fresh volume that UID 1000 cannot write: Qdrant exits with
+  # "Permission denied (os error 13)" (shown with docker run). Where the storage lets root change ownership, set this to true
+  # (shown on a hostPath volume). Where it does not (an NFS export that squashes root maps the init container's root to an
+  # unprivileged user, so its chown fails and the pod stays in init: not run), have the storage administrator provide the
+  # volume owned by 1000:3000, or writable by group 3000, before the first start; true does not help there. With it true the
+  # pod has a root init container and no longer meets the restricted profile. A volume that an earlier release already
+  # chowned stays owned by 1000:3000.
+  updateVolumeFsOwnership: false
+
+# Postgres audit trail (PRD #40)
+# CNPG-managed by default (requires the CNPG operator already installed
+# cluster-wide — scripts/cnpg.nu `main apply cnpg`). Credentials are entirely
+# CNPG-managed (auto-generated `<fullname>-audit-postgres-app` secret) —
+# nothing to configure here. Set enabled=false to point at an external/SaaS
+# Postgres instead (e.g. RDS/Cloud SQL in prod).
+# Each audit write is fail-open and has a deadline (GitHub issue #414): a write
+# that has no answer after AUDIT_WRITE_DEADLINE_MS (default 2000, 100-30000;
+# set it through extraEnv) is abandoned and counted by the audit-postgres
+# circuit breaker. See docs/troubleshooting.md, "A stalled audit database".
+postgres:
+  enabled: true                     # true = chart creates a CNPG Cluster; false = use postgres.external.*
+  instances: 1                      # Replica count; bump for HA if not using an external SaaS instance. A whole number of at least 1, or null to leave it to the CNPG default (1); anything else fails the render (#488)
+  imageName: ""                     # Optional override; empty = CNPG operator's own default (official) Postgres image
+  storage:
+    size: 10Gi
+  # Resource requests and limits of the CNPG Postgres pods (spec.resources of the Cluster). Empty by default: the operator
+  # owns those pods and the chart sets nothing on them, security contexts included (the operator applies a restricted one:
+  # non-root postgres user, read-only root filesystem, no privilege escalation, every capability dropped, RuntimeDefault
+  # seccomp). Size it for your audit volume, for example requests and limits of memory 1Gi each (GitHub issue #425).
+  resources: {}
+  database: nlp_audit_trail
+  owner: nlp_audit
+  external:
+    host: ""                        # Required when enabled=false (e.g. an RDS/Cloud SQL endpoint)
+    port: 5432                      # Set as POSTGRES_PORT: a whole number from 1 to 65535, or a string of digits (read as decimal); anything else, null or an empty "port:" included, fails the render (#497). Quote a leading-zero, hex or underscore number ("05432"): unquoted, YAML converts it (05432 is octal, 2842) before the chart sees it
+    database: ""
+    user: ""
+    existingSecretName: ""          # Secret with a `password` key; required when enabled=false
+
+# Redis audit-trail query cache (PRD #40)
+# Chart-deployed by default for local/dev use. Set enabled=false + external.url
+# to point at a managed/SaaS Redis instead (e.g. in prod) — a values.yaml
+# change only, since src/cache/redis-client.ts just reads REDIS_URL.
+cache:
+  enabled: true                     # true = chart deploys its own Redis; false = use cache.external.url
+  image:
+    repository: redis               # Official Redis image
+    tag: "7.4-alpine"
+  maxMemory: "256mb"
+  ttlSeconds: 20                    # Cache TTL for GET /api/v1/nlp/audit/* responses
+  # Security context of the Redis pod (GitHub issue #425; see podSecurityContext above for the rules every context follows).
+  # runAsUser 999 is the `redis` user of the official image (the default image here and the alpine and debian variants alike),
+  # and it has to be set: the image starts as root and drops to that user with setpriv, which fails with every capability
+  # dropped ("setresuid failed: Operation not permitted"); started as 999 it skips that step. With --save "" Redis writes
+  # nothing, so the root filesystem is read-only. If you set cache.image to another image, set these to match it.
+  # cache.resources are the numbers the Redis template used to fix: when the values have no such key (a release upgraded
+  # with --reuse-values from before it) the template still renders these same numbers, so the pod keeps them.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+  resources:
+    requests:
+      memory: "128Mi"
+      cpu: "50m"
+    limits:
+      memory: "320Mi"
+      cpu: "250m"
+  external:
+    url: ""                         # a rediss:// connection URI with basic-auth credentials embedded, e.g. host my-managed-redis:6379 — required when enabled=false
+
+# Audit trail retention (PRD #40)
+# Daily purge of resolutions/dispatches rows (including the raw human_expression
+# text they carry) older than retentionDays. Also owns the post-install/
+# post-upgrade migration hook Job — gated here, not on postgres.enabled, since
+# an external/SaaS Postgres still needs both jobs.
+auditRetention:
+  enabled: true
+  schedule: "0 2 * * *"              # Daily at 2am UTC
+  retentionDays: 90
+  # Resource requests and limits of the retention CronJob and of the migrate hook Job, which renders whenever Postgres is
+  # configured, whatever `enabled` says (GitHub issue #425). Both only run SQL against the audit Postgres.
+  resources:
+    requests:
+      cpu: "50m"
+      memory: "128Mi"
+    limits:
+      cpu: "500m"
+      memory: "512Mi"
+
+# Knowledge-base cutover reconciler (GitHub issue #242)
+# Every `schedule`, converges each uri left with two active versions (a cutover that stopped half
+# way, a writer that died) to its highest COMPLETE version by retiring the others. It only retires
+# (a lifecycleState flip, never a delete), and leaves a version that may still be being written
+# alone: an incomplete version is retired only when its newest chunk is older than `graceSeconds`.
+# Set the grace period longer than the longest ingest (the ingest Job timeout is 600 s). `dryRun`
+# plans and logs without writing: it counts the uris it would retire down as `wouldConverge` and their
+# chunks as `chunksWouldRetire` (never as `converged` or `chunksRetired`; GitHub issue #297);
+# run it first on an existing cluster to see what would be retired.
+# Retention (deleting retired versions) is NOT part of this and is still undecided.
+knowledgeReconcile:
+  enabled: true
+  schedule: "*/15 * * * *"
+  graceSeconds: 3600
+  dryRun: false
+  # Resource requests and limits of the reconcile CronJob's pod (GitHub issue #425). A sweep reads the knowledge base page by
+  # page, so its memory does not grow with the number of chunks.
+  resources:
+    requests:
+      cpu: "50m"
+      memory: "128Mi"
+    limits:
+      cpu: "500m"
+      memory: "1Gi"
+
+# Plugin configuration (PRD #343)
+# Plugins are configured as a map, allowing users to customize defaults or add their own.
+# Two modes:
+#   - Deployed: Provide `image` + `port` → chart creates Deployment + Service
+#   - External: Provide `endpoint` → chart just registers it (you deploy separately)
+#
+# Security context of a plugin pod the chart deploys (GitHub issue #425; the rules every context follows are under
+# podSecurityContext at the top). A plugin merges what it sets into these defaults, key by key: maps merge, a list replaces
+# the default list, a key set to null is removed, and a context set to null renders none for that plugin. So
+# `securityContext: {capabilities: {add: [SETUID, SETGID]}}` keeps `drop: [ALL]` and `allowPrivilegeEscalation: false`, and
+# lists only SETUID and SETGID: list NET_BIND_SERVICE again if the image listens below 1024. A plugin that sets neither key
+# gets exactly these. They are a hardening set that suits most images and breaks some: no user ID and no read-only root
+# filesystem, because the chart cannot know that an image you built supports them, and every capability dropped, which an
+# image that starts as root and drops privileges itself cannot start with (the official Redis image exits with "setpriv:
+# setresuid failed: Operation not permitted"; adding SETUID and SETGID back, as above, lets it start).
+# NET_BIND_SERVICE stays for an image that runs as root and listens below 1024. Shown with docker run, with the sysctl
+# net.ipv4.ip_unprivileged_port_start at 1024 (a runtime that keeps low ports privileged) and a process that binds port 80:
+# root with every capability dropped fails (EACCES), root with NET_BIND_SERVICE added binds. A process that is not root gets
+# no use of an added capability (UID 10001 with it still fails), so a non-root image on a port below 1024 needs the sysctl
+# at 0 in its pod instead: `podSecurityContext: {sysctls: [{name: net.ipv4.ip_unprivileged_port_start, value: "0"}]}`,
+# which is among Kubernetes' safe sysctls (since 1.22).
+pluginDefaults:
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+      add:
+        - NET_BIND_SERVICE
+plugins:
+  # Built-in agentic-tools plugin - deployed by chart
+  agentic-tools:
+    enabled: true
+    image:
+      repository: ghcr.io/prageethwarnak/nlp-ms-agentic-tools
+      tag: "1.0.0"
+    port: 8080                      # The port the plugin listens on: a whole number from 1 to 65535 (a string of digits is read as decimal); anything else fails the render (#488). The chart sets the container's PORT environment variable to it (#505); a PORT in env below wins
+    # RBAC created automatically by chart (hardcoded for agentic-tools)
+    env: []                         # Additional environment variables (a PORT here replaces the one the chart sets from port)
+    envFrom: []                     # Environment from ConfigMaps/Secrets
+    resources:
+      requests:
+        memory: "128Mi"
+        cpu: "100m"
+      limits:
+        memory: "512Mi"
+        cpu: "500m"
+    # The image's own user is `appuser`, UID and GID 10001 (packages/agentic-tools/Dockerfile). Its name is not enough for
+    # runAsNonRoot, which Kubernetes can only check against a number, so the ids are set here. These contexts are its own, not
+    # merged with pluginDefaults, and add no capability: it is not root and listens on 8080, and a non-root process cannot use
+    # an added one (see pluginDefaults). For a port below 1024 set the sysctl described there. Set to null, a whole context
+    # of it falls back to pluginDefaults (Helm removes the key), and both of those to null renders none.
+    # readOnlyRootFilesystem is not enabled: kubectl writes its discovery and HTTP cache under $HOME/.kube. With a read-only
+    # root filesystem `kubectl get` and `kubectl apply --validate=false` ran against a fake API server with nothing written
+    # to stderr (the plugin fails a call on any stderr that is not a warning), but `kubectl apply` with OpenAPI validation
+    # could not be tried there. Set `plugins.agentic-tools.securityContext.readOnlyRootFilesystem=true` where you can check it.
+    podSecurityContext:
+      runAsNonRoot: true
+      runAsUser: 10001
+      runAsGroup: 10001
+      seccompProfile:
+        type: RuntimeDefault
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+
+  # Example: User plugin deployed by chart
+  # my-company-tools:
+  #   enabled: true
+  #   image:
+  #     repository: myregistry/my-tools
+  #     tag: "1.0.0"
+  #   port: 8082
+  #   podSecurityContext:               # optional: merged into pluginDefaults.podSecurityContext, so seccompProfile stays
+  #     runAsNonRoot: true
+  #     runAsUser: 10001
+  #   securityContext:                  # optional: merged into pluginDefaults.securityContext, so drop: [ALL] stays
+  #     readOnlyRootFilesystem: true
+  #   serviceAccountName: "my-tools-sa"  # You create this SA with needed permissions
+  #   env:
+  #     - name: API_KEY
+  #       valueFrom:
+  #         secretKeyRef:
+  #           name: my-tools-secrets
+  #           key: api-key
+
+  # Example: External plugin (you deploy separately)
+  # my-external-plugin:
+  #   enabled: true
+  #   endpoint: "http://my-plugin.other-namespace.svc:8080"
+  #   # NOTE: You are responsible for deploying this plugin and
+  #   # ensuring it has appropriate Kubernetes RBAC permissions.
+
+# MCP servers (PRD #358)
+# nlp-ms connects to MCP servers that are already running in the cluster.
+# Example:
+# mcpServers:
+#   prometheus:
+#     enabled: true
+#     endpoint: "http://prometheus-mcp-server.nlp-ms.svc.cluster.local:8080/mcp"
+#     attachTo:
+#       - remediate
+#       - query
+# NOTE: `remediate`/`query` above are stale example values -- both tools
+# were removed from this fork 2026-07-11. Left as-is rather than "fixed"
+# here because the underlying attachTo routing mechanism itself
+# (McpAttachableOperation type, getToolsForOperation()) is dead code with
+# zero live callers -- tracked separately in
+# docs/analysis/risks-and-recommendations.md item 2, out of scope for
+# PRD #55. Update this example once that mechanism's fate is decided.
+mcpServers: {}
+
+# Local embeddings service
+localEmbeddings:
+  enabled: false
+  image:
+    repository: ""
+    tag: ""
+  model: ""
+  resources: {}
+  # Security context (GitHub issue #425): the same as pluginDefaults, for the same reason, because the chart does not build
+  # this image either (see pluginDefaults for what that breaks, and for the evidence). NET_BIND_SERVICE stays because the
+  # chart makes the service listen on port 80 and the image runs as root; for a non-root image set the sysctl described there
+  # instead. Add a user ID and a read-only root filesystem for an image that supports them. The rules every context follows
+  # are under podSecurityContext.
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+      add:
+        - NET_BIND_SERVICE
+
+# Knowledge base git-sync (PRD #1)
+# Replaces the external dot-ai-controller's GitKnowledgeSource sync, which
+# silently ingests zero content for every document despite reporting
+# success. Runs an in-repo worker (dist/jobs/knowledge-git-sync-worker.js,
+# same image) as a scheduled CronJob plus a post-install/post-upgrade hook
+# Job for an immediate first sync. One CronJob + hook Job is rendered per
+# entry in `sources` (mirrors the old CRD's support for multiple named
+# GitKnowledgeSource instances).
+knowledgeSync:
+  enabled: false
+  # Resource requests and limits of every source's CronJob pod and hook Job pod (GitHub issue #425). The worker clones the
+  # repository into /tmp (an emptyDir the chart mounts), then ingests one file at a time. ephemeral-storage is the node disk
+  # the pod may use, the clone included (see resources at the top); the limit is above tmpSizeLimit, with room for logs.
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "256Mi"
+      ephemeral-storage: "256Mi"
+    limits:
+      cpu: "1000m"
+      memory: "1Gi"
+      ephemeral-storage: "3Gi"
+  # Size limit of the /tmp emptyDir the clone goes to (PR #588 review): the whole repository at depth 1, so 2Gi holds a
+  # repository of about 1GB with its git objects. Past it the pod is evicted and the Job fails. null: no limit.
+  tmpSizeLimit: 2Gi
+  sources: []
+    # - name: company-standards            # used in resource names and as metadata.sourceIdentifier
+    #   repository:
+    #     url: "https://github.com/org/repo"
+    #     branch: main
+    #     secretRef: {name: nlp-ms-secrets, key: git-token}   # optional; omit for public repos
+    #   basePath: "baseline/nlp-kb"         # every *.md file under this path, recursively
+    #   schedule: "0 */6 * * *"             # standard crontab syntax — NOT the old CR's Go "@every 6h"
