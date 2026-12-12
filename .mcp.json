@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "nlp-ms": {
+      "type": "http",
+      "url": "http://nlp-ms.127.0.0.1.nip.io",
+      "headers": {
+        "Authorization": "Bearer ${NLP_MS_AUTH_TOKEN}"
+      }
+    }
+  }
+}

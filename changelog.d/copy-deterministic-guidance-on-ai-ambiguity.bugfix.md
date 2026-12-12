@@ -1,0 +1,5 @@
+## `resolveIntent` Explains an Ambiguous Request When the AI Flagged the Ambiguity
+
+When an intent names more than one service (for example "surgical slice with load balancing in Sydney"), `resolveIntent` answers `ambiguous: true` and `refinementNeeded: true` and asks the caller to clarify. If the AI model flagged that ambiguity and the service kept the AI's answer, the response carried no `guidance` sentence at all (or the AI's own sentence), even though the service had written one. The service already copied the candidate list and the operation onto the AI's answer, but not the sentence. This is issue #277.
+
+The response now carries the service's sentence, for example "Your intent matches multiple services (surgical-connectivity, load-balancing). Please specify which one you need." If the AI also wrote a sentence, the service's sentence replaces it, as in the other places where the service writes its own guidance (#270). Where the service wrote no sentence, the AI's sentence still comes back as before. Nothing else changes: the tool schemas, REST shapes, warnings, candidates and every dispatch decision stay the same.

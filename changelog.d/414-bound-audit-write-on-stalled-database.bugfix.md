@@ -1,0 +1,7 @@
+## A Stalled Audit Database No Longer Delays resolveIntent and dispatchIntent Without Bound
+
+`resolveIntent` and `dispatchIntent` wait for their audit write before they return. The audit pool bounded a new connection (3 s) but not a statement, and the `audit-postgres` circuit breaker opens only on failures, so a statement that never answered (a held lock, or a database that accepted the connection and went silent) never failed: the breaker never opened and every response waited, with no limit.
+
+Each audit write now has one end-to-end deadline, `AUDIT_WRITE_DEADLINE_MS`, default 2000 ms (accepted range 100 to 30000). When it passes, the write is abandoned, the response is returned unchanged (the write stays fail-open), and the timed-out write counts as one failure of the breaker, so 3 stalled writes in a row open it and later responses skip the write with no wait for the 30 s cooldown. The abandoned write is handled (no unhandled rejection) and also carries the driver's per-query `query_timeout`, so the pool destroys its connection instead of keeping it checked out; a write still queued for a pool connection when its deadline passes sends nothing when it is served. The audit pool itself is unchanged: the migration CLI, the retention worker, the audit reads and the spent-nonce store are not affected.
+
+`docs/troubleshooting.md` describes what a stalled audit database looks like in the log and how to tune the deadline. See GitHub issue #414.

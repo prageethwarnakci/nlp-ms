@@ -1,0 +1,137 @@
+{{/*
+Shared pod spec for the KB git-sync worker (PRD #1), used by both the
+recurring CronJob and its post-install/post-upgrade hook Job below so the
+container definition isn't duplicated between them.
+
+The pod runs with podSecurityContext and securityContext (values.yaml; GitHub
+issue #425): a non-root user and a read-only root filesystem. The worker clones
+the repository into a directory it makes under os.tmpdir() (/tmp), and nothing
+else on disk is written (shown with `docker run --read-only`), so /tmp is an
+emptyDir, bounded by knowledgeSync.tmpSizeLimit. Its resources, ephemeral storage
+included, are knowledgeSync.resources.
+*/}}
+{{- define "nlp-ms.kbSyncPodSpec" -}}
+{{- $root := .root -}}
+{{- $source := .source -}}
+{{- $pluginUrl := include "nlp-ms.pluginUrl" (dict "root" $root "name" "agentic-tools") -}}
+{{- $pluginsConfigJson := list (dict "name" "agentic-tools" "url" $pluginUrl "required" true) | toJson -}}
+restartPolicy: Never
+automountServiceAccountToken: false
+{{- with (include "nlp-ms.securityContext" (dict "name" "podSecurityContext" "value" $root.Values.podSecurityContext)) }}
+securityContext:
+  {{- . | nindent 2 }}
+{{- end }}
+containers:
+- name: kb-sync
+  image: {{ include "nlp-ms.imageRef" (dict "repository" $root.Values.image.repository "tag" $root.Values.image.tag) }}
+  imagePullPolicy: {{ $root.Values.image.pullPolicy | default "IfNotPresent" | quote }}
+  command: ["node", "/usr/local/lib/node_modules/@prageethw/nlp-ms/dist/jobs/knowledge-git-sync-worker.js"]
+  {{- with (include "nlp-ms.securityContext" (dict "name" "securityContext" "value" $root.Values.securityContext "pod" $root.Values.podSecurityContext "podName" "podSecurityContext")) }}
+  securityContext:
+    {{- . | nindent 4 }}
+  {{- end }}
+  {{- with $root.Values.knowledgeSync.resources }}
+  resources:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  env:
+  - name: NLP_MS_PLUGINS_CONFIG
+    value: {{ $pluginsConfigJson | quote }}
+  # The server's embeddings variables, from the one shared definition
+  # (nlp-ms.embeddingsEnv, _helpers.tpl), so the sync embeds wherever the
+  # server does, fallback endpoint and custom-embeddings-api-key included
+  # (GitHub issue #329). extraEnv is the server's only.
+  {{- include "nlp-ms.embeddingsEnv" $root | nindent 2 }}
+  - name: KNOWLEDGE_SYNC_REPO_URL
+    value: {{ required (printf "knowledgeSync.sources[%s].repository.url is required" $source.name) $source.repository.url | quote }}
+  - name: KNOWLEDGE_SYNC_BRANCH
+    value: {{ $source.repository.branch | default "main" | quote }}
+  - name: KNOWLEDGE_SYNC_BASE_PATH
+    value: {{ required (printf "knowledgeSync.sources[%s].basePath is required" $source.name) $source.basePath | quote }}
+  - name: KNOWLEDGE_SYNC_SOURCE_IDENTIFIER
+    value: {{ $source.name | quote }}
+  {{- if $source.repository.secretRef }}
+  - name: NLP_MS_GIT_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: {{ $source.repository.secretRef.name | quote }}
+        key: {{ $source.repository.secretRef.key | quote }}
+        optional: true
+  {{- end }}
+  {{- if $root.Values.corporateCa.configMapName }}
+  # Corporate TLS-intercepting proxy CA (optional, see corporateCa.* in
+  # deployment.yaml). NODE_EXTRA_CA_CERTS covers the worker's own AI/HTTP
+  # calls; GIT_SSL_CAINFO is required separately because the git clone
+  # below shells out to the git CLI (via simple-git), which has its own
+  # TLS trust store independent of Node's.
+  - name: NODE_EXTRA_CA_CERTS
+    value: "/etc/ssl/certs/corporate-ca.pem"
+  - name: GIT_SSL_CAINFO
+    value: "/etc/ssl/certs/corporate-ca.pem"
+  {{- end }}
+  volumeMounts:
+  - name: tmp
+    mountPath: /tmp
+  {{- if $root.Values.corporateCa.configMapName }}
+  - name: corporate-ca
+    mountPath: /etc/ssl/certs/corporate-ca.pem
+    subPath: {{ $root.Values.corporateCa.key | quote }}
+    readOnly: true
+  {{- end }}
+volumes:
+- name: tmp
+  {{- include "nlp-ms.emptyDir" (dict "name" "knowledgeSync.tmpSizeLimit" "size" $root.Values.knowledgeSync.tmpSizeLimit) | nindent 2 }}
+{{- if $root.Values.corporateCa.configMapName }}
+- name: corporate-ca
+  configMap:
+    name: {{ $root.Values.corporateCa.configMapName | quote }}
+{{- end }}
+{{- end -}}
+
+{{- if .Values.knowledgeSync.enabled }}
+{{- $root := . }}
+{{- range .Values.knowledgeSync.sources }}
+{{- $source := . }}
+{{- $baseName := printf "%s-kb-sync-%s" (include "nlp-ms.fullname" $root) $source.name | trunc 45 | trimSuffix "-" }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $baseName | quote }}
+  labels:
+    {{- include "nlp-ms.labels" $root | nindent 4 }}
+spec:
+  schedule: {{ required (printf "knowledgeSync.sources[%s].schedule is required" $source.name) $source.schedule | quote }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 300
+      template:
+        metadata:
+          labels:
+            {{- include "nlp-ms.jobPodLabels" (dict "root" $root "component" "kb-sync") | nindent 12 }}
+        spec:
+          {{- include "nlp-ms.kbSyncPodSpec" (dict "root" $root "source" $source) | nindent 10 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-init" $baseName | quote }}
+  labels:
+    {{- include "nlp-ms.labels" $root | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        {{- include "nlp-ms.jobPodLabels" (dict "root" $root "component" "kb-sync") | nindent 8 }}
+    spec:
+      {{- include "nlp-ms.kbSyncPodSpec" (dict "root" $root "source" $source) | nindent 6 }}
+{{- end }}
+{{- end }}

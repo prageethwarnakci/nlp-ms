@@ -1,0 +1,6 @@
+dependencies:
+- name: qdrant
+  repository: https://qdrant.github.io/qdrant-helm
+  version: 1.18.0
+digest: sha256:8fcfcd29c777bd2d9068e81db7e310e959e6cf3c7df0337c9371bb1a2bc80627
+generated: "2026-07-12T02:11:29.029184+10:00"

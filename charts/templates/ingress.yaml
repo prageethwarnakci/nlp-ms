@@ -1,0 +1,61 @@
+{{- if and .Values.ingress.enabled (or .Values.gateway.name .Values.gateway.create) }}
+{{- fail "Cannot enable both ingress.enabled and Gateway API usage (gateway.name or gateway.create). Please choose one ingress method." }}
+{{- end }}
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "nlp-ms.fullname" . | quote }}
+  labels:
+    {{- include "nlp-ms.labels" . | nindent 4 }}
+  {{- /* Issue #345: nginx's body limit is the server's body cap, derived from the content limit, unless the operator
+         sets it in ingress.annotations or the global annotations (_input-limits.tpl). A null or empty value counts as
+         not set (design D7): it is dropped from the ingress annotations, so the global value or the derived one applies,
+         instead of rendering null or "". Any other value, "0" included, is the operator's.
+         The derived value is computed first, whether or not it is used, so the bound on the content maximum in
+         nlp-ms.knowledgeContentMaxEffective fails rendering with an operator's value too (design D8, CR-002). */ -}}
+  {{- $derivedBodySize := include "nlp-ms.ingressProxyBodySize" . -}}
+  {{- $bodySizeKey := "nginx.ingress.kubernetes.io/proxy-body-size" -}}
+  {{- $localAnnotations := deepCopy (.Values.ingress.annotations | default dict) -}}
+  {{- $localBodySize := get $localAnnotations $bodySizeKey -}}
+  {{- $globalBodySize := get (.Values.annotations | default dict) $bodySizeKey -}}
+  {{- $localSet := not (or (kindIs "invalid" $localBodySize) (eq (toString $localBodySize) "")) -}}
+  {{- $globalSet := not (or (kindIs "invalid" $globalBodySize) (eq (toString $globalBodySize) "")) -}}
+  {{- if not $localSet -}}
+  {{- $_ := unset $localAnnotations $bodySizeKey -}}
+  {{- if not $globalSet -}}
+  {{- $_ := set $localAnnotations $bodySizeKey $derivedBodySize -}}
+  {{- end -}}
+  {{- end -}}
+  {{- $annotations := include "nlp-ms.annotations" (dict "global" .Values.annotations "local" $localAnnotations) -}}
+  {{- if or $annotations .Values.ingress.tls.clusterIssuer }}
+  annotations:
+    {{- if $annotations }}
+    {{- $annotations | nindent 4 }}
+    {{- end }}
+    {{- if .Values.ingress.tls.clusterIssuer }}
+    cert-manager.io/cluster-issuer: {{ .Values.ingress.tls.clusterIssuer | quote }}
+    {{- end }}
+  {{- end }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className | quote }}
+  {{- end }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+  - hosts:
+    - {{ .Values.ingress.host | quote }}
+    secretName: {{ .Values.ingress.tls.secretName | default (printf "%s-tls" (include "nlp-ms.fullname" .)) | quote }}
+  {{- end }}
+  rules:
+  - host: {{ .Values.ingress.host | quote }}
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: {{ include "nlp-ms.fullname" . | quote }}
+            port:
+              number: 3456
+{{- end }}

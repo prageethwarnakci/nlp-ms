@@ -1,0 +1,1 @@
+CI's `integration-test` jobs now automatically re-run only their failed test file once, after the full group finishes, and only when the failure carries the known AI-provider-transient signature (`"Error during investigation"`). A genuine assertion/logic failure is not retried.

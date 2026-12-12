@@ -1,0 +1,22 @@
+{{/*
+Plugin Configuration ConfigMap (PRD #343)
+Contains JSON array of enabled plugins for discovery by MCP server.
+Mounted at /etc/nlp-ms/plugins.json
+*/}}
+{{- $pluginsConfig := include "nlp-ms.pluginsConfig" . -}}
+{{- if and $pluginsConfig (ne $pluginsConfig "[]") }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-plugins" (include "nlp-ms.fullname" .) | quote }}
+  labels:
+    {{- include "nlp-ms.labels" . | nindent 4 }}
+  {{- $annotations := include "nlp-ms.annotations" (dict "global" .Values.annotations "local" nil) -}}
+  {{- if $annotations }}
+  annotations:
+    {{- $annotations | nindent 4 }}
+  {{- end }}
+data:
+  plugins.json: |
+    {{ $pluginsConfig | nindent 4 | trim }}
+{{- end }}

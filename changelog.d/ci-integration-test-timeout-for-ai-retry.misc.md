@@ -1,0 +1,1 @@
+CI's `integration-test` job/step timeouts bumped (75->95 / 70->90 minutes) after a run with 83/83 passing tests was killed by the prior 70-minute limit during cleanup. PR #131's AI tool-loop retry (up to 3 attempts on a transient provider failure) is a suspected, not confirmed, contributing factor to the added wall-clock time.

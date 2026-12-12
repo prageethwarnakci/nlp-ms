@@ -1,0 +1,20 @@
+# Security - exclude secrets that could exist inside copied directories
+**/.env
+**/.env.*
+**/credentials.json
+**/*.pem
+**/*.key
+
+# Exception: the optional local corporate proxy CA (gitignored, machine-
+# specific, e.g. Netskope MITM root). It's a public root cert, not a
+# secret, and the builder stage needs it in the build context to trust
+# the proxy when installing npm packages. See Dockerfile.
+!corporate-ca.pem
+
+# Performance - large directories that slow context transfer
+node_modules
+dist
+.git
+tmp
+tests
+coverage
