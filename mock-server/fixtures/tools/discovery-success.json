@@ -1,0 +1,135 @@
+{
+  "success": true,
+  "data": {
+    "tools": [
+      {
+        "name": "query",
+        "description": "Query Kubernetes cluster using natural language",
+        "category": "Intelligence",
+        "tags": ["query", "search", "discover", "capabilities", "cluster"],
+        "parameters": [
+          {
+            "name": "intent",
+            "type": "string",
+            "description": "Natural language query about the cluster",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "recommend",
+        "description": "Get AI-powered deployment recommendations",
+        "category": "Deployment",
+        "tags": ["recommendation", "kubernetes", "deployment", "workflow"],
+        "parameters": [
+          {
+            "name": "intent",
+            "type": "string",
+            "description": "What you want to deploy or configure",
+            "required": true
+          },
+          {
+            "name": "stage",
+            "type": "string",
+            "description": "Workflow stage",
+            "required": false,
+            "enum": ["recommend", "chooseSolution", "generateManifests", "deployManifests"]
+          }
+        ]
+      },
+      {
+        "name": "remediate",
+        "description": "Diagnose and fix Kubernetes issues",
+        "category": "Troubleshooting",
+        "tags": ["remediation", "troubleshooting", "kubernetes", "analysis"],
+        "parameters": [
+          {
+            "name": "issue",
+            "type": "string",
+            "description": "Description of the issue to diagnose",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "operate",
+        "description": "Perform Day 2 operations on Kubernetes resources",
+        "category": "Operations",
+        "tags": ["operate", "operations", "kubernetes", "day2", "update", "scale"],
+        "parameters": [
+          {
+            "name": "intent",
+            "type": "string",
+            "description": "What operation to perform",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "manageOrgData",
+        "description": "Manage organizational patterns, policies, and capabilities",
+        "category": "Management",
+        "tags": ["patterns", "policies", "capabilities", "data"],
+        "parameters": [
+          {
+            "name": "dataType",
+            "type": "string",
+            "description": "Type of data to manage",
+            "required": true,
+            "enum": ["pattern", "policy", "capabilities"]
+          }
+        ]
+      },
+      {
+        "name": "manageKnowledge",
+        "description": "Manage knowledge base: ingest, search, or delete",
+        "category": "Knowledge",
+        "tags": ["knowledge", "documents", "ingest", "semantic", "search"],
+        "parameters": [
+          {
+            "name": "action",
+            "type": "string",
+            "description": "Action to perform",
+            "required": true,
+            "enum": ["ingest", "search", "deleteByUri"]
+          }
+        ]
+      },
+      {
+        "name": "version",
+        "description": "Get system version and diagnostics",
+        "category": "System",
+        "tags": ["version", "diagnostics", "status"],
+        "parameters": []
+      },
+      {
+        "name": "projectSetup",
+        "description": "Setup project governance and configuration files",
+        "category": "Project Setup",
+        "tags": ["governance", "infrastructure", "configuration", "files"],
+        "parameters": [
+          {
+            "name": "intent",
+            "type": "string",
+            "description": "What to set up",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "users",
+        "description": "Manage users (create, list, delete)",
+        "category": "Administration",
+        "tags": ["users", "administration", "management"],
+        "parameters": []
+      }
+    ],
+    "total": 9,
+    "categories": ["Intelligence", "Deployment", "Troubleshooting", "Operations", "Management", "Knowledge", "System", "Project Setup", "Administration"],
+    "tags": ["query", "search", "discover", "capabilities", "cluster", "recommendation", "kubernetes", "deployment", "workflow", "remediation", "troubleshooting", "analysis", "operate", "operations", "day2", "update", "scale", "patterns", "policies", "data", "knowledge", "documents", "ingest", "semantic", "version", "diagnostics", "status", "governance", "infrastructure", "configuration", "files", "users", "administration", "management"]
+  },
+  "meta": {
+    "timestamp": "2024-01-15T10:30:00.000Z",
+    "version": "1.0.0"
+  }
+}

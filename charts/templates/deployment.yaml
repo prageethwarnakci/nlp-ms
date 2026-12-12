@@ -1,0 +1,421 @@
+{{- /*
+How many server replicas this chart renders (GitHub issues #350 and #406; OpenSpec change lift-single-replica-guard, design D3):
+  - replicaCount must be a whole number of at least 0;
+  - a value above 1 renders only when Postgres is configured (nlp-ms.postgresConfigured: postgres.enabled, or
+    postgres.external.host). That is the condition that makes the chart emit POSTGRES_HOST and SPENT_NONCE_STORE=postgres,
+    which select the Postgres spent-nonce store of dispatch tokens and verdicts, shared by every replica
+    (src/tools/confirmation-tokens.ts). With no Postgres the chart sets neither, and the store is the per-process one, so one
+    resolve result could send one write per replica;
+  - MCP Streamable-HTTP sessions are held per pod and the chart sets no session affinity. That is no reason to refuse any
+    more: above one replica the chart sets MCP_STATELESS_FALLBACK=true, and a replica serves a follow-up request for a
+    session another replica holds (src/interfaces/mcp.ts);
+  - extraEnv is appended last, so a duplicate name wins at runtime. Above one replica it may therefore not define
+    MCP_STATELESS_FALLBACK or SPENT_NONCE_STORE (the chart owns them: the latter names the spent-nonce store, GitHub issue
+    #421) or POSTGRES_HOST in any form (an empty value, a valueFrom or an expansion makes the Postgres store refuse writes,
+    which is safe but takes the service down, and the chart cannot read what it resolves to): set the host through
+    postgres.external.host. That host must be a literal too: Kubernetes expands $(VAR) in an environment value from a
+    variable defined earlier in the container, and an empty one gives an empty POSTGRES_HOST.
+The checks read this chart's values only. kubectl scale, an HPA, or a variable set on the Deployment outside the chart
+bypass them. At 0 or 1 replica nothing is added or refused beyond the shape of replicaCount.
+*/}}
+{{- $replicaCount := .Values.replicaCount }}
+{{- $kind := kindOf $replicaCount }}
+{{- $shown := ternary "null" (printf "%v" $replicaCount) (eq $kind "invalid") }}
+{{- /* $replicas stays -1 unless replicaCount is a whole number from 0 to 2147483647 (the most the replicas field takes). */}}
+{{- $replicas := -1 }}
+{{- if has $kind (list "int" "int32" "int64" "float32" "float64") }}
+{{- $number := float64 $replicaCount }}
+{{- if and (ge $number 0.0) (le $number 2147483647.0) (eq $number (floor $number)) }}
+{{- $replicas = int $replicaCount }}
+{{- end }}
+{{- else if and (eq $kind "string") (regexMatch "^[0-9]{1,10}$" $replicaCount) }}
+{{- if le (atoi $replicaCount) 2147483647 }}
+{{- $replicas = atoi $replicaCount }}
+{{- end }}
+{{- end }}
+{{- if lt $replicas 0 }}
+{{- fail (printf "replicaCount is %s, but it must be a whole number of at least 0 (the number of nlp-ms server pods; at most 2147483647). A value above 1 also needs Postgres configured (GitHub issues #350 and #406)." $shown) }}
+{{- end }}
+{{- /* mcp.maxSessions must be a whole number of at least 1, as a number or a string of digits. The decimal value is computed by the shared nlp-ms.wholeNumber helper and rendered: int64 of the raw value would turn 2.5 into 2 and 10k into 0 before the server's own check sees them, and read a string with a leading zero as octal ("010" as 8). */}}
+{{- $maxSessionsDecimal := include "nlp-ms.wholeNumber" (dict "name" "mcp.maxSessions" "value" .Values.mcp.maxSessions "min" 1 "max" 9007199254740991 "must" "a whole number of at least 1" "note" "the most MCP sessions one server pod holds; OpenSpec change harden-mcp-session-handling") }}
+{{- if gt $replicas 1 }}
+{{- if not (include "nlp-ms.postgresConfigured" .) }}
+{{- fail (printf "replicaCount is %s, but no Postgres is configured (postgres.enabled is false and postgres.external.host is empty): the spent-nonce store of dispatch tokens and verdicts is then per process, so one resolve result could send one write per replica (GitHub issues #350 and #406). Configure Postgres through postgres.enabled or postgres.external.host (a POSTGRES_HOST in extraEnv does not count), or set replicaCount to 1 (or 0)." $shown) }}
+{{- end }}
+{{- range $index, $entry := .Values.extraEnv }}
+{{- if kindIs "map" $entry }}
+{{- $entryName := toString (get $entry "name") }}
+{{- if eq $entryName "MCP_STATELESS_FALLBACK" }}
+{{- fail (printf "replicaCount is %s, but extraEnv entry %d defines MCP_STATELESS_FALLBACK. The chart owns that variable and sets it to true above one replica, and extraEnv is appended last, so a duplicate would win. Remove it from extraEnv, or set replicaCount to 1 (or 0)." $shown (int $index)) }}
+{{- end }}
+{{- if eq $entryName "SPENT_NONCE_STORE" }}
+{{- fail (printf "replicaCount is %s, but extraEnv entry %d defines SPENT_NONCE_STORE. The chart owns that variable (postgres, above one replica) and extraEnv is appended last, so a duplicate would win, and memory would give every replica its own spent-nonce store (GitHub issues #350 and #421). Remove it from extraEnv, or set replicaCount to 1 (or 0)." $shown (int $index)) }}
+{{- end }}
+{{- if eq $entryName "POSTGRES_HOST" }}
+{{- fail (printf "replicaCount is %s, but extraEnv entry %d defines POSTGRES_HOST. extraEnv is appended last, so it wins, and an empty value, or a valueFrom or an expansion that resolves to one, makes every pod refuse every dispatch write, because SPENT_NONCE_STORE is postgres (GitHub issues #350, #406 and #421); the chart cannot tell. Set the host through postgres.external.host, or set replicaCount to 1 (or 0)." $shown (int $index)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $externalHost := .Values.postgres.external.host }}
+{{- if and $externalHost (contains "$(" (toString $externalHost)) }}
+{{- fail (printf "replicaCount is %s, but postgres.external.host is %q: above one replica the host must be a literal. Kubernetes expands $(VAR) in an environment value from a variable defined earlier in the container, and a reference to an empty one (for example an empty KNOWLEDGE_URI_PATTERN) gives an empty POSTGRES_HOST, which makes every pod refuse every dispatch write, because SPENT_NONCE_STORE is postgres (GitHub issues #350, #406 and #421). Set a literal host, or set replicaCount to 1 (or 0)." $shown (toString $externalHost)) }}
+{{- end }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "nlp-ms.fullname" . | quote }}
+  labels:
+    {{- include "nlp-ms.labels" . | nindent 4 }}
+  {{- $annotations := include "nlp-ms.annotations" (dict "global" .Values.annotations "local" nil) -}}
+  {{- if $annotations }}
+  annotations:
+    {{- $annotations | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: {{ $replicas }}
+  selector:
+    matchLabels:
+      {{- include "nlp-ms.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nlp-ms.serverSelectorLabels" . | nindent 8 }}
+      {{- /* GitHub issue #425 (PR #588 review): the four emptyDirs below are scratch space, and a Cluster Autoscaler that finds local
+             storage on a pod keeps its node (--skip-nodes-with-local-storage) unless the pod names the volumes it may lose. These
+             are the volume names below, and a test keeps the two in step. The KB-sync Job pods are not marked: evicting one that is
+             running would fail the Job, and a hook Job fails the release. */}}
+      {{- $podAnnotations := include "nlp-ms.annotations" (dict "global" .Values.annotations "local" (dict "cluster-autoscaler.kubernetes.io/safe-to-evict-local-volumes" "sessions,app-tmp,app-eval,tmp")) -}}
+      {{- if $podAnnotations }}
+      annotations:
+        {{- $podAnnotations | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- /* GitHub issue #425: the pod and container security contexts are values (podSecurityContext, securityContext), checked by nlp-ms.securityContext. */}}
+      {{- with (include "nlp-ms.securityContext" (dict "name" "podSecurityContext" "value" .Values.podSecurityContext)) }}
+      securityContext:
+        {{- . | nindent 8 }}
+      {{- end }}
+      containers:
+      - name: mcp-server
+        image: {{ include "nlp-ms.imageRef" (dict "repository" .Values.image.repository "tag" .Values.image.tag) }}
+        imagePullPolicy: {{ .Values.image.pullPolicy | default "IfNotPresent" | quote }}
+        {{- with (include "nlp-ms.securityContext" (dict "name" "securityContext" "value" .Values.securityContext "pod" .Values.podSecurityContext "podName" "podSecurityContext")) }}
+        securityContext:
+          {{- . | nindent 10 }}
+        {{- end }}
+        ports:
+        - containerPort: 3456
+          name: http
+          protocol: TCP
+        env:
+        - name: TRANSPORT_TYPE
+          value: "http"
+        - name: PORT
+          value: "3456"
+        - name: HOST
+          value: "0.0.0.0"
+{{- if gt $replicas 1 }}
+        # More than one replica: serve an MCP follow-up for a session another replica holds (src/interfaces/mcp.ts;
+        # OpenSpec change lift-single-replica-guard). Set by the chart only here: extraEnv may not define it.
+        - name: MCP_STATELESS_FALLBACK
+          value: "true"
+{{- end }}
+        - name: KNOWLEDGE_INGESTION_MODE
+          value: "job"
+        - name: KNOWLEDGE_INGESTION_JOB_IMAGE
+          value: {{ include "nlp-ms.imageRef" (dict "repository" .Values.image.repository "tag" .Values.image.tag) }}
+        # Knowledge Base deduplication & validation (PRD #360)
+        - name: KNOWLEDGE_DEDUPLICATION_ENABLED
+          value: {{ .Values.knowledge.deduplication.enabled | quote }}
+        - name: KNOWLEDGE_SIMILARITY_THRESHOLD
+          value: {{ .Values.knowledge.deduplication.similarityThreshold | quote }}
+        - name: KNOWLEDGE_URI_PATTERN
+          value: {{ .Values.knowledge.uri.namespacePattern | quote }}
+        - name: KNOWLEDGE_CONTENT_MIN_LENGTH
+          value: {{ include "nlp-ms.knowledgeContentLengthEnv" .Values.knowledge.validation.minContentLength | quote }}
+        - name: KNOWLEDGE_CONTENT_MAX_LENGTH
+          value: {{ include "nlp-ms.knowledgeContentLengthEnv" .Values.knowledge.validation.maxContentLength | quote }}
+        - name: KNOWLEDGE_INGESTION_IMAGE_PULL_POLICY
+          value: {{ .Values.image.pullPolicy | default "IfNotPresent" | quote }}
+        - name: KNOWLEDGE_INGESTION_NAMESPACE
+          value: {{ .Release.Namespace | quote }}
+        - name: KNOWLEDGE_INGESTION_SERVICE_ACCOUNT_NAME
+          value: {{ include "nlp-ms.serviceAccountName" . | quote }}
+        - name: KNOWLEDGE_INGESTION_SECRET_NAME
+          value: {{ .Values.secrets.name | quote }}
+        - name: KNOWLEDGE_INGESTION_OPENAI_KEY_NAME
+          value: {{ .Values.secrets.openai.keyName | quote }}
+        - name: KNOWLEDGE_INGESTION_CUSTOM_EMBEDDINGS_KEY_NAME
+          value: {{ .Values.secrets.customEmbeddings.keyName | default "custom-embeddings-api-key" | quote }}
+        - name: KNOWLEDGE_INGESTION_PLUGIN_URL
+          value: {{ include "nlp-ms.pluginUrl" (dict "root" . "name" "agentic-tools") | quote }}
+        # Passed through so the hand-built (non-Helm-templated) knowledge
+        # ingestion Job manifest (src/core/knowledge-ingestion-job.ts) can
+        # mount the same corporate proxy CA this server pod uses (see
+        # corporateCa.* above) -- it doesn't inherit this pod's env/volumes
+        # automatically since it's a separate Job the server creates at
+        # runtime, not a sibling Deployment templated by this chart.
+{{- if .Values.corporateCa.configMapName }}
+        - name: KNOWLEDGE_INGESTION_CORPORATE_CA_CONFIGMAP
+          value: {{ .Values.corporateCa.configMapName | quote }}
+        - name: KNOWLEDGE_INGESTION_CORPORATE_CA_KEY
+          value: {{ .Values.corporateCa.key | quote }}
+{{- end }}
+        # GitHub issue #584: the knowledge ingestion Job is the same kind of hand-built manifest (a separate Job the server
+        # creates at runtime, not a pod template this chart renders), so it does not inherit this pod's securityContext or
+        # resources either. The server gets the pod context, the container context (the two blocks above, from the same values,
+        # checked by the same helper) and the Job's resources (knowledge.ingestionJob.resources) as JSON, and puts them on each
+        # Job it creates. A context that renders empty, or resources that are null or empty, render no entry, and the server then
+        # builds the Job without that field.
+{{- with (include "nlp-ms.securityContext" (dict "name" "podSecurityContext" "value" .Values.podSecurityContext)) }}
+        - name: KNOWLEDGE_INGESTION_POD_SECURITY_CONTEXT
+          value: {{ . | fromYaml | toJson | quote }}
+{{- end }}
+{{- with (include "nlp-ms.securityContext" (dict "name" "securityContext" "value" .Values.securityContext "pod" .Values.podSecurityContext "podName" "podSecurityContext")) }}
+        - name: KNOWLEDGE_INGESTION_CONTAINER_SECURITY_CONTEXT
+          value: {{ . | fromYaml | toJson | quote }}
+{{- end }}
+{{- /* dig, not .Values.knowledge.ingestionJob.resources: the values of a release upgraded with --reuse-values from before this key have no knowledge.ingestionJob, and the direct path fails with a nil pointer. */}}
+{{- $ingestionJob := dig "ingestionJob" nil .Values.knowledge }}
+{{- if and (not (kindIs "invalid" $ingestionJob)) (not (kindIs "map" $ingestionJob)) }}
+{{- fail (printf "knowledge.ingestionJob is %s, but it must be a map (its resources key holds the requests and limits of the knowledge ingestion Job). Set it to null to give the Job none." (toJson $ingestionJob)) }}
+{{- end }}
+{{- $ingestionJobResources := dig "resources" nil (default dict $ingestionJob) }}
+{{- if not (kindIs "invalid" $ingestionJobResources) }}
+{{- if not (kindIs "map" $ingestionJobResources) }}
+{{- fail (printf "knowledge.ingestionJob.resources is %s, but it must be a map (Kubernetes resource requests and limits). Set it to null to give the knowledge ingestion Job none." (toJson $ingestionJobResources)) }}
+{{- end }}
+{{- with (include "nlp-ms.pruneNil" $ingestionJobResources | fromJson) }}
+        - name: KNOWLEDGE_INGESTION_RESOURCES
+          value: {{ . | toJson | quote }}
+{{- end }}
+{{- end }}
+        # AI Provider configuration
+{{- if .Values.ai.provider }}
+        - name: AI_PROVIDER
+          value: {{ .Values.ai.provider | quote }}
+{{- end }}
+        - name: AI_MODEL
+          value: {{ .Values.ai.model | default "claude-haiku-4-5-20251001" | quote }}
+{{- if .Values.ai.baseURL }}
+        - name: AI_PROVIDER_BASE_URL
+          value: {{ .Values.ai.baseURL | quote }}
+{{- end }}
+        # Intent resolution: AI tool-loop iteration cap
+        - name: INTENT_TOOL_LOOP_MAX_ITERATIONS
+          value: {{ .Values.intent.toolLoop.maxIterations | quote }}
+        # The most MCP sessions one pod holds; an initialize past it is refused with 503 (src/interfaces/mcp.ts;
+        # OpenSpec change harden-mcp-session-handling). Rendered as the decimal computed and checked above.
+        - name: MCP_MAX_SESSIONS
+          value: {{ $maxSessionsDecimal | quote }}
+        # Intent dispatch: IC-MS/ID-MS connectivity for POST /api/v1/nlp/dispatches
+        # and the /intentManagement/v5/* proxy routes. An empty value leaves the
+        # variable unset: dispatch.ready is unaffected, dispatchIntent refuses with
+        # BASE_URL_NOT_CONFIGURED and sends nothing (no localhost default, issue
+        # #328), and the proxy routes answer 503. See intent.dispatch in values.yaml.
+{{- if .Values.intent.dispatch.icMsBaseUrl }}
+        - name: IC_MS_BASE_URL
+          value: {{ .Values.intent.dispatch.icMsBaseUrl | quote }}
+{{- end }}
+{{- if .Values.intent.dispatch.idMsBaseUrl }}
+        - name: ID_MS_BASE_URL
+          value: {{ .Values.intent.dispatch.idMsBaseUrl | quote }}
+{{- end }}
+{{- if include "nlp-ms.postgresConfigured" . }}
+        # Which spent-nonce store the server uses for dispatch tokens and verdicts (GitHub issue #421; OpenSpec change
+        # make-spent-nonce-store-mode-explicit): postgres exactly when the chart emits POSTGRES_HOST below (the same
+        # nlp-ms.postgresConfigured condition). A POSTGRES_* setting that is then missing or empty (an extraEnv or templating
+        # error) makes the server refuse dispatch writes instead of falling back to the per-process memory store. With no
+        # chart Postgres nothing is set: the server derives the mode from the POSTGRES_* variables, so a release that sets
+        # them through extraEnv alone keeps the Postgres store, and one that sets none keeps the memory store.
+        - name: SPENT_NONCE_STORE
+          value: "postgres"
+{{- end }}
+        # Audit trail (PRD #40): Postgres connection. CNPG-managed secret
+        # (username/password) when postgres.enabled, else an external/SaaS
+        # instance via postgres.external.* (e.g. RDS/Cloud SQL in prod).
+        {{- include "nlp-ms.auditPostgresEnv" (dict "root" .) | nindent 8 }}
+        # Audit trail (PRD #40): Redis cache — in-cluster by default, or
+        # cache.external.url for a managed/SaaS instance (e.g. in prod).
+        - name: REDIS_URL
+{{- if .Values.cache.enabled }}
+          value: {{ printf "redis://%s-audit-cache.%s.svc.cluster.local:6379" (include "nlp-ms.fullname" .) .Release.Namespace | quote }}
+{{- else }}
+          value: {{ .Values.cache.external.url | quote }}
+{{- end }}
+        - name: AUDIT_CACHE_TTL_SECONDS
+          value: {{ .Values.cache.ttlSeconds | quote }}
+        # Embedding Provider configuration — OpenAI is the system default. One
+        # definition (nlp-ms.embeddingsEnv, _helpers.tpl) shared with the KB
+        # git-sync pod (kb-sync-cronjob.yaml), including OPENAI_API_KEY and
+        # CUSTOM_EMBEDDINGS_API_KEY from the Secret.
+        {{- include "nlp-ms.embeddingsEnv" . | nindent 8 }}
+{{- if .Values.ai.customEndpoint.enabled }}
+        - name: CUSTOM_LLM_BASE_URL
+          value: {{ .Values.ai.customEndpoint.baseURL | quote }}
+{{- if .Values.ai.customEndpoint.headers }}
+        - name: CUSTOM_LLM_HEADERS
+          value: {{ .Values.ai.customEndpoint.headers | quote }}
+{{- end }}
+{{- end }}
+        # AI Provider API Keys
+        - name: AI_PROVIDER_KEY
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.secrets.name | quote }}
+              key: {{ .Values.secrets.aiProviderKeyName | default "ai-provider-key" | quote }}
+              optional: true
+        - name: ANTHROPIC_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.secrets.name | quote }}
+              key: {{ .Values.secrets.anthropic.keyName | quote }}
+              optional: true
+        # PRD #359: QDRANT_URL moved to agentic-tools plugin (all vector ops go through plugin)
+        # Bearer token authentication (optional)
+        - name: NLP_MS_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.secrets.name | quote }}
+              key: {{ .Values.secrets.auth.keyName | quote }}
+              optional: true
+        # Intent dispatch authentication
+        - name: DISPATCH_TOKEN_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.secrets.name | quote }}
+              key: {{ .Values.secrets.dispatchToken.keyName | quote }}
+              optional: true
+        - name: IC_MS_BEARER_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.secrets.name | quote }}
+              key: {{ .Values.secrets.icMsBearerToken.keyName | quote }}
+              optional: true
+        - name: ID_MS_BEARER_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.secrets.name | quote }}
+              key: {{ .Values.secrets.idMsBearerToken.keyName | quote }}
+              optional: true
+        # Web UI integration (PRD #317: Query Visualization)
+{{- if .Values.webUI.baseUrl }}
+        - name: WEB_UI_BASE_URL
+          value: {{ .Values.webUI.baseUrl | quote }}
+{{- end }}
+        # MCP Server auth credentials (PRD #414) — injected from Secrets
+{{- range $name, $config := .Values.mcpServers }}
+{{- if and $config.enabled $config.auth }}
+{{- $upperName := $name | upper | replace "-" "_" }}
+{{- if $config.auth.token }}
+        - name: {{ printf "MCP_AUTH_%s" $upperName | quote }}
+          valueFrom:
+            secretKeyRef:
+              name: {{ $config.auth.token.existingSecret.name | quote }}
+              key: {{ $config.auth.token.existingSecret.key | quote }}
+{{- end }}
+{{- if $config.auth.headers }}
+        - name: {{ printf "MCP_HEADERS_%s" $upperName | quote }}
+          valueFrom:
+            secretKeyRef:
+              name: {{ $config.auth.headers.existingSecret.name | quote }}
+              key: {{ $config.auth.headers.existingSecret.key | quote }}
+{{- end }}
+{{- if $config.auth.oauth }}
+        - name: {{ printf "MCP_OAUTH_SECRET_%s" $upperName | quote }}
+          valueFrom:
+            secretKeyRef:
+              name: {{ $config.auth.oauth.existingSecret.name | quote }}
+              key: {{ $config.auth.oauth.existingSecret.key | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+        # Corporate TLS-intercepting proxy CA (optional, see corporateCa.* above)
+{{- if .Values.corporateCa.configMapName }}
+        - name: NODE_EXTRA_CA_CERTS
+          value: "/etc/ssl/certs/corporate-ca.pem"
+{{- end }}
+        # Note: KUBERNETES_SERVICE_HOST is automatically set by k8s and triggers in-cluster config
+{{- with .Values.extraEnv }}
+        # Additional environment variables
+        {{- toYaml . | nindent 8 }}
+{{- end }}
+        resources:
+          {{- toYaml .Values.resources | nindent 10 }}
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 3456
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 3456
+          initialDelaySeconds: 30
+          periodSeconds: 5
+          timeoutSeconds: 5
+{{- $pluginsConfig := include "nlp-ms.pluginsConfig" . -}}
+{{- $mcpServersConfig := include "nlp-ms.mcpServersConfig" . -}}
+{{- /* The size limit of each emptyDir (GitHub issue #425, PR #588 review); absent in the values of a release upgraded with --reuse-values from before it: no limit then, as before. */ -}}
+{{- $emptyDirSizeLimit := .Values.emptyDirSizeLimit | default dict -}}
+{{- if not (kindIs "map" $emptyDirSizeLimit) -}}
+{{- fail (printf "emptyDirSizeLimit is %s, but it must be a map with the keys sessions, app-tmp, app-eval and tmp." (toJson $emptyDirSizeLimit)) -}}
+{{- end }}
+        # The paths the server writes (GitHub issue #425), each an emptyDir because securityContext makes the root filesystem
+        # read-only: the session directory, which the server checks is writable at startup and exits if it is not
+        # (NLP_MS_SESSION_DIR in the image), the debug files and the evaluation datasets DEBUG_NLP_MS=true writes under the
+        # working directory (tmp/debug-ai and eval/datasets, src/core/providers/provider-debug-utils.ts), and /tmp. Mounted
+        # whatever readOnlyRootFilesystem says, so the paths do not change with it.
+        volumeMounts:
+        - name: sessions
+          mountPath: /app/sessions
+        - name: app-tmp
+          mountPath: /app/tmp
+        - name: app-eval
+          mountPath: /app/eval
+        - name: tmp
+          mountPath: /tmp
+{{- if and $pluginsConfig (ne $pluginsConfig "[]") }}
+        - name: plugins-config
+          mountPath: /etc/nlp-ms
+          readOnly: true
+{{- end }}
+{{- if and $mcpServersConfig (ne $mcpServersConfig "[]") }}
+        - name: mcp-servers-config
+          mountPath: /etc/nlp-ms-mcp
+          readOnly: true
+{{- end }}
+{{- if .Values.corporateCa.configMapName }}
+        - name: corporate-ca
+          mountPath: /etc/ssl/certs/corporate-ca.pem
+          subPath: {{ .Values.corporateCa.key | quote }}
+          readOnly: true
+{{- end }}
+      volumes:
+      - name: sessions
+        {{- include "nlp-ms.emptyDir" (dict "name" "emptyDirSizeLimit.sessions" "size" (index $emptyDirSizeLimit "sessions")) | nindent 8 }}
+      - name: app-tmp
+        {{- include "nlp-ms.emptyDir" (dict "name" "emptyDirSizeLimit.app-tmp" "size" (index $emptyDirSizeLimit "app-tmp")) | nindent 8 }}
+      - name: app-eval
+        {{- include "nlp-ms.emptyDir" (dict "name" "emptyDirSizeLimit.app-eval" "size" (index $emptyDirSizeLimit "app-eval")) | nindent 8 }}
+      - name: tmp
+        {{- include "nlp-ms.emptyDir" (dict "name" "emptyDirSizeLimit.tmp" "size" (index $emptyDirSizeLimit "tmp")) | nindent 8 }}
+{{- if and $pluginsConfig (ne $pluginsConfig "[]") }}
+      - name: plugins-config
+        configMap:
+          name: {{ printf "%s-plugins" (include "nlp-ms.fullname" .) | quote }}
+{{- end }}
+{{- if and $mcpServersConfig (ne $mcpServersConfig "[]") }}
+      - name: mcp-servers-config
+        configMap:
+          name: {{ printf "%s-mcp-servers" (include "nlp-ms.fullname" .) | quote }}
+{{- end }}
+{{- if .Values.corporateCa.configMapName }}
+      - name: corporate-ca
+        configMap:
+          name: {{ .Values.corporateCa.configMapName | quote }}
+{{- end }}
+      terminationGracePeriodSeconds: 30

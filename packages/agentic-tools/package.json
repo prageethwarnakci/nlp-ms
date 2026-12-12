@@ -1,0 +1,47 @@
+{
+  "name": "@prageethw/nlp-ms-agentic-tools",
+  "version": "1.0.0",
+  "description": "Agentic tools plugin for nlp-ms - kubectl and other LLM-callable tools",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "build:watch": "tsc --watch",
+    "start": "node dist/index.js",
+    "dev": "ts-node src/index.ts",
+    "test": "npm run test:unit",
+    "test:unit": "vitest run",
+    "test:unit:watch": "vitest",
+    "typecheck:tests": "tsc -p tsconfig.test.json",
+    "clean": "rm -rf dist"
+  },
+  "keywords": [
+    "kubernetes",
+    "kubectl",
+    "nlp-ms",
+    "plugin",
+    "agentic"
+  ],
+  "author": "nlp-ms maintainers",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@langchain/core": "^1.0.0",
+    "@langchain/textsplitters": "^1.0.0",
+    "@qdrant/js-client-rest": "^1.20.0",
+    "uuid": "^14.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.0.0",
+    "vitest": "^4.1.12",
+    "ts-node": "^10.9.0"
+  },
+  "overrides": {
+    "@qdrant/js-client-rest": {
+      "undici": "^7.30.5"
+    }
+  }
+}

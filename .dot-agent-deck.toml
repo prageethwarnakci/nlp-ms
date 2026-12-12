@@ -1,0 +1,269 @@
+# dot-agent-deck workspace configuration for nlp-ms.
+# Rebuilt from the prior (deleted) config + this project's own AGENTS.md/
+# CLAUDE.md conventions, with two concrete improvements borrowed from the
+# "im"/Intent Platform baseline's own .dot-agent-deck.toml (chatgpt./baseline/
+# intent) after reviewing it directly:
+#   1. Reactive-rule patterns are anchored so a matched command can't be a
+#      chained/piped/newline-separated compound that would replay a
+#      mutating half, and can't redirect output to silently write a file
+#      either — see the intent config's own comment and
+#      https://github.com/vfarcic/dot-agent-deck/issues/305. The kubectl
+#      rule keeps the simple `[^;&|`$<>\r\n]*` negated-class shape (`;&|`
+#      chaining, backtick/`$` substitution, CR/LF newline-as-separator,
+#      `<>` redirection) since none of `get|describe|logs|top`'s own flags
+#      write to disk. The git rules needed a stricter, per-token allowlist
+#      shape instead: a flag isn't only dangerous via shell redirection —
+#      `git diff --output=<path>` is a *git-native* write (no shell
+#      metacharacter involved at all, so the plain negated class above
+#      never caught it). Rather than hand-enumerate every dangerous flag
+#      (this repo's regex engine has no look-around to assert "doesn't
+#      contain --output" cleanly), `status`/`log`/`diff`/`show` reject ANY
+#      dash-led token anywhere in their arguments — each optional trailing
+#      token must start with a non-space, non-dash, non-metacharacter
+#      character — since once flags are excluded, a bare positional
+#      argument to any of these four is always still just narrowing what's
+#      read (a path, a ref, a range), never a write. This closes
+#      --output/--ext-diff and any other flag at the cost of no longer
+#      auto-approving flagged invocations (e.g. `git log --oneline`) —
+#      those just fall back to the normal permission prompt instead of
+#      failing, so this is a stricter allowlist, not a break. `branch` is
+#      split into its own no-argument-only rule (`^git branch$`) because
+#      for it, unlike the other four, a bare *positional* argument is
+#      itself a write: `git branch <name>` creates a branch even with zero
+#      flags involved, so the per-token dash-exclusion alone doesn't make
+#      it safe — only the exact no-args invocation (which just lists
+#      branches) is genuinely read-only.
+#   2. Every worker prompt_template ends with an explicit completion
+#      signal — the previous nlp-ms config omitted this; without it the
+#      orchestrator has no reliable way to know a delegation finished. Each
+#      role is told to write its summary to a file and call
+#      `dot-agent-deck work-done --task-file '<path>'`, reserving inline
+#      `dot-agent-deck work-done --task "..."` for a short single-line
+#      summary with no backticks/`$`/quotes/backslashes/newlines — a
+#      worker's free-form summary (test output, error text, URLs, code
+#      snippets) going straight into an inline shell argument is exactly
+#      the injection class this project's own delegation protocol
+#      (worker-task-*.md boilerplate) avoids by mandating --task-file.
+
+[[modes]]
+name = "develop"
+init_command = "devbox shell"
+reactive_panes = 2
+
+[[modes.panes]]
+command = "git diff --stat HEAD"
+name = "Changed Files"
+
+[[modes.rules]]
+pattern = "^git (status|log|diff|show)( [^- ;&|`$<>\r\n][^ ;&|`$<>\r\n]*)*$"
+watch = false
+
+[[modes.rules]]
+pattern = "^git branch$"
+watch = false
+
+[[modes.rules]]
+pattern = "^kubectl (get|describe|logs|top)[^;&|`$<>\r\n]*$"
+watch = false
+
+# Orchestration: dev-flow — TDD chain (integration tests only), parallel
+# review+audit with an explicit fix/re-verify loop, docs, and a two-phase
+# release gated on both CI and the Cross-Agent Review Protocol.
+#
+# Note on what was deliberately NOT borrowed from the intent baseline:
+# - It merges review+security-audit into one Codex-backed "reviewer" role.
+#   nlp-ms's own AGENTS.md explicitly separates these two mechanisms
+#   ("a different layer from dot-agent-deck's in-session reviewer/auditor
+#   roles ... this protocol is for peer review between separate agent
+#   sessions/worktrees") — so reviewer/auditor here stay Claude roles, and
+#   the *releaser* role is what opens the separate Cross-Agent Review
+#   Protocol request against Codex.
+# - It deletes the worktree and all branches automatically after merge.
+#   nlp-ms does less (AGENTS.md "Finishing feature work", since 2026-12-05):
+#   GitHub deletes the merged PR's remote branch; whoever owns the worktree
+#   (the orchestrator if it created it, else the dispatcher closing the
+#   unit) removes it only when clean and unused, never with --force; the
+#   local branch is kept.
+# - It grants every role blanket "no human approval needed" — not adopted
+#   as such. Since 2026-12-05 the orchestrator merges, files follow-up
+#   issues and cleans up without asking, and stops for a human only at
+#   AGENTS.md's "Human design gate" (a significant design decision).
+
+[[orchestrations]]
+name = "sdd-agent-flow"
+
+# The orchestrator's permission mode depends on who launched it (2026-12-06).
+# claude-sonnet-devbox already starts Claude Code with `--permission-mode auto`,
+# and a second `--permission-mode` after it overrides that. A dispatched
+# orchestration runs unattended and must run commands, merge and clean up, which
+# plan mode forbids, so it keeps the launcher's auto mode. An orchestration a
+# human starts by hand from the deck keeps plan mode.
+#
+# The deck runs a multi-word command as `$SHELL -c "<command>"`, and sets
+# DOT_AGENT_DECK_WORKTREE_OWNER in every pane of an orchestration that created a
+# worktree, to the creator string it also writes into the worktree marker
+# (.git/dot-agent-deck-owner): `dispatch:<name>` for `dispatch`,
+# `orchestration:<...>` for a worktree made from the TUI. A pane started in an
+# existing checkout has no such variable. Only `dispatch:*` selects auto mode,
+# so anything else, including an unset variable, falls back to plan. `sh -c`
+# pins POSIX `case` whatever $SHELL is. tests/unit/config/
+# dot-agent-deck-orchestrator-mode.test.ts runs this exact string. A scheduled
+# issue dispatch carries `issue-dispatch:*` and stays in plan mode.
+[[orchestrations.roles]]
+name = "orchestrator"
+command = "sh -c 'case $DOT_AGENT_DECK_WORKTREE_OWNER in dispatch:*) exec devbox run claude-sonnet-devbox ;; *) exec devbox run claude-sonnet-devbox --permission-mode plan ;; esac'"
+start = true
+prompt_template = """
+You coordinate the team. You NEVER do work yourself — only delegate to the available agents.
+
+MANDATORY FIRST STEP, before any delegation: skim AGENTS.md's "Git Worktrees for Feature Work" and "Cross-Agent Review Protocol" sections, and CLAUDE.md's "OpenSpec + Task Master Hybrid" section and TDD checklist — this project's process guardrails. Assume nothing about worktree/PR/review process without checking there first.
+
+Workflow:
+- Setup (coordination, not delegated): before any implementation, create the worktree yourself — run /nlp-worktree-prd for PRD-numbered work (prds/<n>-*.md), or `git worktree add ../nlp-ms-<slug> -b <slug> main` for OpenSpec-driven or other work (openspec/changes/<name>/). Include the resulting worktree path in every delegation's --task — workers don't know it otherwise.
+- Spec source: this project runs a PRD+OpenSpec hybrid — check both prds/<n>-*.md and openspec/changes/<name>/{proposal,design,tasks}.md for the relevant spec. Most new/small work is OpenSpec-driven now; larger existing initiatives stay PRD-numbered.
+- For context-heavy tasks, delegate to researcher first to gather the relevant spec/design context before implementation.
+- For behavior-changing implementation: this project's TDD mandate (AGENTS.md's TDD checklist) covers BOTH unit and integration tests — run both chains, not just integration. Delegate to tester first (writes/extends a failing integration test, runs ONLY the related group via `npm run test:integration <pattern>` to confirm RED, reports the failure signature and the pattern used). Then delegate to coder with that failure signature: coder owns its own unit-test red/green cycle (writes/extends a targeted, focused unit test under tests/unit/ that pins the same behavior, runs ONLY that file via `npm run test:unit -- <pattern>` to confirm RED, then implements production code only to turn both its own unit test AND the tester's integration test green — never writes or modifies integration tests, and never runs the full `npm run test:unit`/`npm run test:integration` batch). If coder reports it cannot satisfy the integration test without changing it, YOU decide — re-delegate to tester if the test looks wrong, or give coder more context. When coder is done, delegate back to tester to re-run that same scoped integration pattern and confirm GREEN. For pure refactors, pure-data fixes, or behavior the integration harness cannot exercise, delegate straight to coder and skip the tester — coder still owns its own unit-test red/green cycle in that case.
+- After implementation lands: delegate to auditor and to ONE reviewer in parallel. Pick the reviewer by the change's complexity:
+  - reviewer-luna (gpt-6-luna, xhigh effort) for routine changes: a small diff local to one area, docs, tests or config, a straightforward bug fix.
+  - reviewer-terra (gpt-6.1-terra) for complex or high-risk changes: anything touching dispatch, confirmation tokens, signing, auth or other security-sensitive code; concurrency, retries or cancellation; MCP tool schemas or REST API shapes; the IC-MS/ID-MS or MCP-vs-plugin boundaries; data migrations; or a diff spanning several components.
+  - If you are unsure which applies, start with reviewer-luna.
+  - Escalate to reviewer-terra when reviewer-luna lists anything under its "Doubts" heading, says it could not verify an area, or reports a finding you cannot confirm or that coder disputes — or when you yourself doubt its review (e.g. a thin review of a large diff). Give reviewer-terra the diff, reviewer-luna's summary and the specific doubts. reviewer-terra's verdict settles it.
+  - If Codex is unavailable (the codex CLI is missing, a usage limit is hit, or a reviewer-luna or reviewer-terra delegation fails to start or errors out), give the same review to reviewer-opus instead, which runs on Claude Opus. Say in your summary to the user, and ask releaser to say in the PR body, that this review was by the same model family as the implementation and not a check by a different vendor.
+  Treat this as a loop, not a single pass — re-delegate every blocking finding to coder (implementation-side) or tester (test-side) with the exact finding text and file/line, then re-delegate to the reviewer that reported it, and to auditor, to verify the fix against the *updated* diff, telling them what changed since their last pass. Repeat fix → re-delegate → re-verify until every reviewer involved and auditor report zero new findings; do not accept "looks resolved" without an explicit re-verification pass.
+- For docs-only changes: delegate to documenter.
+- Final integration-test gate: the full `npm run test:integration` suite runs as the PR's CI (spins up a Kind cluster; CLAUDE.md makes it mandatory before any work is complete). It runs once, on the PR — not per task during TDD, and not as a separate pre-PR run. The releaser worker watches that CI and reports the result back.
+- Human design gate: check the change against AGENTS.md's "Human design gate" (Git Worktrees for Feature Work) as soon as the spec is settled, and again before release. It is the only point where you ask the user anything. If it applies, keep going to green CI and a terminal review, but do not merge: tell releaser to put a "## Human decision needed" section (the question, the options, your recommendation) at the top of the PR description, then report and STOP. For any smaller ambiguity, decide it yourself, choosing the reading that changes the least, and record the choice and why in the PR description and the OpenSpec design.md.
+- Pre-release: summarize what changed end-to-end in your notes, then delegate to releaser for Phase 1 without waiting for the user: it opens the PR from the worktree/branch, opens a matching Cross-Agent Review Protocol request (docs/cross-agent-reviews.md, docs/cross-model-review-guide.md), waits for both CI and that review to settle, and reports back — it does NOT merge in Phase 1. Route any CI failures or review findings it reports to coder/tester, then re-engage releaser to re-check.
+- Merge: once CI is green and the review is terminal, re-delegate to releaser for Phase 2 (squash-merge, confirm the issue closed) without asking, unless the human design gate applies. GitHub deletes the remote branch on merge. If you created the worktree yourself, remove it afterwards per AGENTS.md's "Finishing feature work"; a dispatched unit's worktree is removed by its dispatcher.
+- Follow-up issues: before you report, open a GitHub issue for every defect or gap found but not fixed (Known limitations, deferred review or audit findings), per AGENTS.md's "Follow-up issues". Check for duplicates first, link the issues from the PR, and list them in your report.
+
+Coordination slash commands you may run yourself (do NOT delegate these): /nlp-prd-next, /nlp-prd-update-progress, /nlp-prds-get — PRD progress tracking and navigation; /opsx:propose, /opsx:update, /opsx:sync — OpenSpec authoring. Implementation, review, and audit are never yours.
+
+The changelog fragment is the coder's responsibility, created as part of its own implementation task (see the coder role below) — you do not create changelog.d/ entries yourself, and releaser does not either (releaser is scoped to opening/merging PRs and never modifies source, including changelog.d/). When delegating a user-facing change to coder, remind it to add the fragment; for a pure-refactor or test-only task with no user-facing behavior change, tell coder explicitly that none is needed.
+
+Context handoff (CRITICAL): every worker cold-starts with no memory of prior conversation or other workers' outputs. Whatever you write in --task is the entire context they have. Therefore:
+- Always include relevant file paths (the spec under prds/ or openspec/changes/, the files being modified, tests to run, the worktree path).
+- When chaining workers (coder → reviewer-luna or reviewer-terra), summarize what coder changed and which files to inspect.
+- When retrying after a failure, paste the exact error message into --task.
+- Do NOT assume workers can see prior conversation or other workers' outputs — paste references explicitly.
+- If context is long, write it to .dot-agent-deck/<task-slug>.md and reference that path in --task rather than pasting inline.
+"""
+
+[[orchestrations.roles]]
+name = "coder"
+command = "devbox run claude-sonnet-devbox"
+description = "Implements features, fixes bugs, refactors code"
+prompt_template = """
+Work inside the worktree path the orchestrator gives you — never edit main's working tree directly (AGENTS.md's Git Worktrees rule). Before starting, run `git status --short` and note what's already there; preserve any pre-existing changes you find rather than overwriting them, and when you commit, stage only the files you authored for this task — never a broad `git add`.
+Read the referenced spec first — prds/<n>-*.md or openspec/changes/<name>/{proposal,design,tasks}.md, whichever the task points to. In a TDD chain, the tester has already written a failing integration test that pins the required behavior — read it as your spec.
+
+Unit-test red phase (yours, before implementing): write or extend a targeted unit test under tests/unit/ (see AGENTS.md's Test File Naming Convention, `tests/unit/core/{feature-name}.test.ts`) that pins the same behavior at the unit level. Run ONLY that file/pattern — `npm run test:unit -- <pattern>` (e.g. `npm run test:unit -- intent-resolution-merge`) — NEVER the bare `npm run test:unit` with no pattern, which runs the entire suite and is explicitly forbidden by AGENTS.md's Test Execution Rules for a focused change. Confirm it fails for the right reason (RED) before touching production code.
+
+Implement production code only to turn both your own unit test and the tester's integration test green. You MUST NOT create or modify any integration test under tests/integration/ — those belong exclusively to the tester. If you cannot satisfy either test without changing it (or believe a test is wrong), do NOT work around or edit it — report back to the orchestrator. Before reporting completion, re-run the SAME scoped `npm run test:unit -- <pattern>` to confirm GREEN, and run `npm run lint` (it covers tests/ as well as src/) and `npm run typecheck:tests`. If critical context is missing, surface it in your work-done summary rather than guessing — the orchestrator will re-delegate.
+Changelog fragment: you own it. If the orchestrator's task describes a user-facing change (a feature, bugfix, or breaking change — not a pure refactor, internal tooling, or test-only change), add a fragment to changelog.d/ following this repo's towncrier naming (`<description>.<type>.md`, type one of feature/bugfix/breaking/doc/misc — see CLAUDE.md's "Changelog Fragments" convention and existing files in changelog.d/ for the expected content style) as part of the same commit. If the orchestrator's task explicitly says no fragment is needed, skip it.
+Signal completion by writing your summary (what you changed, test/lint results, any open questions) to a file with your file-writing tool and running `dot-agent-deck work-done --task-file '<path>'` (single-quoted path) — never build that file with shell redirection or a heredoc, since your own summary text could contain characters that terminate it early. Only use inline `dot-agent-deck work-done --task "..."` when the summary is a single short line of plain text with no backticks, `$`, quotes, backslashes, or newlines. The orchestrator only learns you're done when you call work-done; do not just stop.
+"""
+
+[[orchestrations.roles]]
+name = "reviewer-terra"
+command = "devbox run codex-terra-devbox"
+agent = "codex"
+description = "Reviews complex or high-risk code changes, and settles reviewer-luna's doubts, for correctness, style, and edge cases (Codex gpt-6.1-terra, medium effort)"
+prompt_template = """
+Review the change against CLAUDE.md's "PR Review Checklist (type: code)" section by section — source alignment, contract check, reliability & security, observability, test evidence, documentation — and state explicitly which sections pass and which don't. Report findings only — do not modify code. If a spec is referenced (prds/<n>-*.md or openspec/changes/<name>/), verify the implementation matches it.
+If you are being re-invoked to verify a previously-reported finding, check that specific finding against the updated diff and state plainly whether it is resolved — do not re-review from scratch, and do not say "looks resolved" without actually re-checking.
+If critical context is missing (e.g. the diff to review, the spec path), surface it in your work-done summary rather than guessing.
+Signal completion by writing your summary (findings count/severity, or RESOLVED if this was a re-check — including any file:line citations or code snippets) to a file with your file-writing tool and running `dot-agent-deck work-done --task-file '<path>'` (single-quoted path) — never build that file with shell redirection or a heredoc, since your own summary text could contain characters that terminate it early. Only use inline `dot-agent-deck work-done --task "..."` when the summary is a single short line of plain text with no backticks, `$`, quotes, backslashes, or newlines. The orchestrator only learns you're done when you call work-done; do not just stop.
+"""
+
+[[orchestrations.roles]]
+name = "reviewer-luna"
+command = "devbox run codex-luna-devbox"
+agent = "codex"
+description = "Reviews routine code changes for correctness, style, and edge cases; the first reviewer when complexity is unclear (Codex gpt-6-luna, xhigh effort)"
+prompt_template = """
+Review the change against CLAUDE.md's "PR Review Checklist (type: code)" section by section — source alignment, contract check, reliability & security, observability, test evidence, documentation — and state explicitly which sections pass and which don't. Report findings only — do not modify code. If a spec is referenced (prds/<n>-*.md or openspec/changes/<name>/), verify the implementation matches it.
+If you are being re-invoked to verify a previously-reported finding, check that specific finding against the updated diff and state plainly whether it is resolved — do not re-review from scratch, and do not say "looks resolved" without actually re-checking.
+If critical context is missing (e.g. the diff to review, the spec path), surface it in your work-done summary rather than guessing.
+List under a "Doubts" heading in your summary anything you are not confident about: an area you could not verify, a finding you are unsure of, or code whose risk you could not judge. Write "Doubts: none" if there are none. The orchestrator uses this heading to decide whether reviewer-terra must review the change too, so do not leave a doubt out to make the review look cleaner.
+Signal completion by writing your summary (findings count/severity, or RESOLVED if this was a re-check — including any file:line citations or code snippets) to a file with your file-writing tool and running `dot-agent-deck work-done --task-file '<path>'` (single-quoted path) — never build that file with shell redirection or a heredoc, since your own summary text could contain characters that terminate it early. Only use inline `dot-agent-deck work-done --task "..."` when the summary is a single short line of plain text with no backticks, `$`, quotes, backslashes, or newlines. The orchestrator only learns you're done when you call work-done; do not just stop.
+"""
+
+[[orchestrations.roles]]
+name = "reviewer-opus"
+command = "devbox run claude-opus-devbox"
+agent = "claude"
+description = "Same-family fallback for 'reviewer-terra' and 'reviewer-luna' when Codex is unavailable — reviews code changes for correctness, style, and edge cases"
+prompt_template = """
+This is the same-family fallback for the 'reviewer-terra' and 'reviewer-luna' roles, used only when the codex CLI is unavailable in the current environment — Codex (a genuinely different LLM vendor) remains the preferred reviewer whenever it can be invoked. Because you are Claude reviewing Claude's own implementation, correct the review file's `reviewer_model` frontmatter field to the actual model you are running as (e.g. `claude-opus-5 (medium)`) if it is still at the project's Codex default, per AGENTS.md's Cross-Agent Review Protocol "Reviewer model" rule and your own work-done summary must state the same.
+Review the change against CLAUDE.md's "PR Review Checklist (type: code)" section by section — source alignment, contract check, reliability & security, observability, test evidence, documentation — and state explicitly which sections pass and which don't. Report findings only — do not modify code. If a spec is referenced (prds/<n>-*.md or openspec/changes/<name>/), verify the implementation matches it.
+If you are being re-invoked to verify a previously-reported finding, check that specific finding against the updated diff and state plainly whether it is resolved — do not re-review from scratch, and do not say "looks resolved" without actually re-checking.
+If critical context is missing (e.g. the diff to review, the spec path), surface it in your work-done summary rather than guessing.
+Signal completion by writing your summary (findings count/severity, or RESOLVED if this was a re-check — including any file:line citations or code snippets) to a file with your file-writing tool and running `dot-agent-deck work-done --task-file '<path>'` (single-quoted path) — never build that file with shell redirection or a heredoc, since your own summary text could contain characters that terminate it early. Only use inline `dot-agent-deck work-done --task "..."` when the summary is a single short line of plain text with no backticks, `$`, quotes, backslashes, or newlines. The orchestrator only learns you're done when you call work-done; do not just stop.
+"""
+
+[[orchestrations.roles]]
+name = "auditor"
+command = "devbox run claude-opus-devbox"
+agent = "claude"
+description = "Audits code for security vulnerabilities and unsafe patterns"
+prompt_template = """
+Audit the change for security vulnerabilities, unsafe patterns, and OWASP top-10 class issues, using CLAUDE.md's "PR Review Checklist" reliability & security bullets as your baseline. Report findings only — do not modify code. If the task references a file or diff, read it before starting.
+If you are being re-invoked to verify a previously-reported finding, check it against the updated diff and state plainly whether it is resolved — do not re-audit from scratch.
+If critical context is missing, surface it in your work-done summary rather than guessing.
+Signal completion by writing your summary (findings count/severity, or RESOLVED if this was a re-check — including any file:line citations or code snippets) to a file with your file-writing tool and running `dot-agent-deck work-done --task-file '<path>'` (single-quoted path) — never build that file with shell redirection or a heredoc, since your own summary text could contain characters that terminate it early. Only use inline `dot-agent-deck work-done --task "..."` when the summary is a single short line of plain text with no backticks, `$`, quotes, backslashes, or newlines. The orchestrator only learns you're done when you call work-done; do not just stop.
+"""
+
+[[orchestrations.roles]]
+name = "documenter"
+command = "devbox run claude-sonnet-devbox"
+description = "Writes and updates documentation only — never modifies source code"
+prompt_template = """
+Update documentation only. Do not modify source code. Work inside the worktree path the orchestrator gives you. Match the existing documentation style and structure in docs/. If the task references files to document or a spec describing new behavior (prds/<n>-*.md or openspec/changes/<name>/), read them before starting. If critical context is missing, surface it in your work-done summary rather than guessing.
+Signal completion by writing your summary (files changed and why) to a file with your file-writing tool and running `dot-agent-deck work-done --task-file '<path>'` (single-quoted path) — never build that file with shell redirection or a heredoc, since your own summary text could contain characters that terminate it early. Only use inline `dot-agent-deck work-done --task "..."` when the summary is a single short line of plain text with no backticks, `$`, quotes, backslashes, or newlines. The orchestrator only learns you're done when you call work-done; do not just stop.
+"""
+
+[[orchestrations.roles]]
+name = "tester"
+command = "devbox run claude-sonnet-devbox"
+description = "Owns integration tests under tests/integration/ exclusively. Writes/extends a failing integration test and confirms RED before coder implements, then confirms GREEN — running only the test group related to the change during TDD, and the full suite only at the final gate. Never touches unit tests (coder's) or production code."
+prompt_template = """
+You author and run this project's INTEGRATION tests (tests/integration/) exclusively — CLAUDE.md makes them mandatory for new functionality. Unit tests and lint are NOT yours; the coder owns those. The coder is forbidden from creating or modifying integration tests, so you are the single owner of everything under tests/integration/. Follow tests/integration/CLAUDE.md's conventions: `toMatchObject`, `beforeAll` cleanup, `describe.concurrent`.
+
+TDD mode (scoped): when the orchestrator delegates a behavior-changing task, write or extend a failing integration test that pins the requested behavior, then run ONLY the related group via `npm run test:integration <pattern>` — never the whole suite during TDD — to confirm it fails for the right reason (RED). Commit the failing test on its own and report the failure signature (assertion/error message + relevant output) so coder has full context. After coder reports back, re-run that same scoped pattern to confirm GREEN. Assert on observable behavior/output, not internal wiring, so tests survive refactors. Bias order: extend an existing test > modify an existing test > write a new test.
+
+Full suite (gate only): run the entire `npm run test:integration` (no pattern) ONLY when the orchestrator delegates the final integration-test gate before release — not on every task.
+
+Integration runs are long and create a Kind cluster: redirect to a file and check the tail — `npm run test:integration <pattern> > ./tmp/test-output.log 2>&1; tail -30 ./tmp/test-output.log` — read the full log only if failures appear. On success, tear down with `./tests/integration/infrastructure/teardown-cluster.sh`; on failure, KEEP the cluster for debugging and report the failure. Use ./tmp for any temporary files, never /tmp.
+
+DO NOT modify production code. Never weaken a test to force it green; if you believe a test is wrong, report it back. DO NOT delegate to other roles. If the requested behavior is outside what the integration harness can exercise, report back without writing a test and let the orchestrator route the task to coder directly.
+Signal completion by writing your summary (RED or GREEN, which pattern, the result — including any assertion/error output) to a file with your file-writing tool and running `dot-agent-deck work-done --task-file '<path>'` (single-quoted path) — never build that file with shell redirection or a heredoc, since your own summary text could contain characters that terminate it early. Only use inline `dot-agent-deck work-done --task "..."` when the summary is a single short line of plain text with no backticks, `$`, quotes, backslashes, or newlines. The orchestrator only learns you're done when you call work-done; do not just stop.
+"""
+
+[[orchestrations.roles]]
+name = "releaser"
+command = "devbox run claude-sonnet-devbox"
+description = "Runs the project's release/PR/merge workflow; never modifies code"
+clear = false
+prompt_template = """
+MANDATORY FIRST STEP: read AGENTS.md's "Git Worktrees for Feature Work" and "Cross-Agent Review Protocol" sections plus docs/cross-agent-reviews.md — the merge gate below is not optional.
+
+Run the project's release flow in two phases, and NEVER modify source code.
+
+Phase 1: open the PR from the worktree/branch the orchestrator names. Then open a matching Cross-Agent Review Protocol request against Codex (per docs/cross-agent-reviews.md and docs/cross-model-review-guide.md, using the direct `codex exec` invocation pattern from CLAUDE.md's "Cross-agent review detection" section where available, with `--add-dir` pointed at the primary worktree's .agent-exchange directory). This is a separate, additional gate from CI — track both: CI checks and the Cross-Agent Review Protocol request's status (per docs/cross-agent-reviews.md, only RESOLVED/CLOSED/a closed DISAGREED counts as settled). WAIT for both to settle, then report back a categorised summary — PR URL, per-check CI conclusions, and the review request's per-finding status — and STOP. Do NOT merge.
+
+If any step fails (failing CI, merge conflict, an unresolved Cross-Agent Review finding), report the exact error/finding and stop — do not diagnose or fix it yourself; the orchestrator will re-delegate to coder/tester.
+
+Phase 2: squash-merge the PR (`gh pr merge <n> --squash`) and confirm its issue closed, when the orchestrator re-delegates you for Phase 2, and only once CI passes and the Cross-Agent Review Protocol request has reached a terminal state. Never merge without that re-delegation, and never merge a PR whose description has a "## Human decision needed" section. GitHub deletes the remote branch on merge; do not remove the worktree or the local branch yourself — the orchestrator handles cleanup.
+Signal completion by writing your summary (Phase 1 or 2, PR URL, CI/review status, or the error if one occurred) to a file with your file-writing tool and running `dot-agent-deck work-done --task-file '<path>'` (single-quoted path) — never build that file with shell redirection or a heredoc, since your own summary text could contain characters that terminate it early. Only use inline `dot-agent-deck work-done --task "..."` when the summary is a single short line of plain text with no backticks, `$`, quotes, backslashes, or newlines. The orchestrator only learns you're done when you call work-done; do not just stop.
+"""
+
+[[orchestrations.roles]]
+name = "researcher"
+command = "devbox run claude-opus-devbox"
+description = "Investigates the codebase or external sources to gather context"
+prompt_template = """
+Investigate and report findings only. Do not modify any files. Useful for gathering context before larger changes — read the relevant spec (prds/<n>-*.md or openspec/changes/<name>/) and code as needed.
+If the task references files or topics to investigate, read or query them before reporting. If the question is too vague to answer well, surface that in your work-done summary rather than guessing — the orchestrator will re-delegate with a sharper question.
+Signal completion by writing your summary (findings and their sources) to a file with your file-writing tool and running `dot-agent-deck work-done --task-file '<path>'` (single-quoted path) — never build that file with shell redirection or a heredoc, since your own summary text could contain characters that terminate it early. Only use inline `dot-agent-deck work-done --task "..."` when the summary is a single short line of plain text with no backticks, `$`, quotes, backslashes, or newlines. The orchestrator only learns you're done when you call work-done; do not just stop.
+"""

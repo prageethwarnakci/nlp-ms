@@ -1,0 +1,82 @@
+---
+# Stub ID-MS / Intent Definition MS Server for M3 Write-Flow Integration Tests
+# Namespace and ConfigMap are created by the test runner
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stub-id-ms
+  namespace: stub-services
+  labels:
+    app: stub-id-ms
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: stub-id-ms
+  template:
+    metadata:
+      labels:
+        app: stub-id-ms
+    spec:
+      containers:
+        - name: server
+          image: node:20-alpine
+          imagePullPolicy: IfNotPresent
+          workingDir: /app
+          command:
+            - node
+            - stub-id-ms-server.js
+          ports:
+            - containerPort: 3001
+              name: http
+          env:
+            - name: ID_MS_SERVER_PORT
+              value: "3001"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 1
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          volumeMounts:
+            - name: server-code
+              mountPath: /app
+      volumes:
+        - name: server-code
+          configMap:
+            name: stub-id-ms-code
+            defaultMode: 0755
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: stub-id-ms
+  namespace: stub-services
+  labels:
+    app: stub-id-ms
+spec:
+  type: ClusterIP
+  selector:
+    app: stub-id-ms
+  ports:
+    - port: 3001
+      targetPort: 3001
+      protocol: TCP
+      name: http

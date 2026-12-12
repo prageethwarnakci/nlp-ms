@@ -1,0 +1,9 @@
+## A Qdrant Read That Meets a Closing Connection Is Retried, and a Failed KB Delete-All Names Its Cause
+
+A knowledge-base delete-all could fail with a bare `fetch failed`. The plugin's Qdrant client keeps an idle connection for 10 seconds, but Qdrant closes it after about 5 seconds and sends no `Keep-Alive` hint. A read sent at the moment Qdrant closed the connection got no response. Nothing was deleted, and the server logged only `fetch failed`. In CI, the integration setups ignored the delete's response, so the failure showed up later as a misleading `409 DUPLICATE_URI` from the first ingest.
+
+- The agentic-tools plugin now retries a Qdrant read (`getCollections`, `getCollection`, `query` (the vector search behind knowledge-base search), `scroll`, `retrieve`, `count`, `collectionExists`) once when it fails without a response. A write is never retried. Every transport failure now names its cause, for example `fetch failed (UND_ERR_SOCKET: other side closed)`, so the plugin's error result and the server log say why the connection failed.
+- When the server's own call to the plugin gets no response, the server logs `Plugin request failed at the transport level` with the plugin, hook, tool, `causeCode` and `causeMessage`, and the error it throws names the cause. Both are bounded and redacted like every logged exception text, so a credential in a proxy URL or a URL with user info does not reach the logs. The server does not retry plugin calls, because which tools are safe to send twice is for the plugin to decide.
+- The integration setups that wipe the knowledge base (`intent-resolution-*`, `spec-authoring-end-to-end`, `audit-trail-e2e`) now call `deleteAllKnowledge`. It stops the setup at once, quoting the delete's own response (which names the requestId of the server log line that carries the cause), when the delete-all does not succeed.
+
+See GitHub issue #371.

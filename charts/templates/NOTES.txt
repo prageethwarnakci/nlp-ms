@@ -1,0 +1,4 @@
+=== nlp-ms installed ===
+
+Authentication: Bearer token mode.
+  Set secrets.auth.token in values.yaml or create the Secret externally.

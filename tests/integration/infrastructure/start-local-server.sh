@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Start nlp-ms on the host, on port 3456, against the integration test cluster (kubeconfig-test.yaml), able to dispatch
+# (GitHub issue #349). Run it from the repository root with `npm run test:integration:server`, after `npm run build`.
+# The integration runner does not use it: it deploys nlp-ms into the cluster itself.
+#
+# What a dispatch needs, and where it comes from:
+#   DISPATCH_TOKEN_SECRET   Your environment, never this repository. nlp-ms signs dispatch verdicts and confirmation
+#                           tokens with it, and dispatches nothing without it, so this script refuses to start when it
+#                           is unset. Any random value works locally: export DISPATCH_TOKEN_SECRET="$(openssl rand -hex 32)"
+#   IC_MS_BASE_URL          Your environment, or the local IC-MS stub at http://localhost:3000:
+#                           node tests/integration/infrastructure/stub-ic-ms-server.js
+#   ID_MS_BASE_URL          Your environment, or the local ID-MS stub at http://localhost:3001:
+#                           node tests/integration/infrastructure/stub-id-ms-server.js
+#   IC_MS_BEARER_TOKEN      Your environment (ID_MS_BEARER_TOKEN too, if ID-MS needs its own). The IC-MS stub refuses a
+#                           create without a bearer token and accepts any value, so the script warns when it is unset.
+# AI provider keys and every other setting also come from your environment.
+#
+# The server listens on port 3456, or on NLP_MS_LOCAL_PORT when that is set (a PORT in your environment is not used),
+# so a second one, like the integration test of this script, can run beside it.
+set -euo pipefail
+
+if [[ -z "${DISPATCH_TOKEN_SECRET:-}" ]]; then
+  echo 'test:integration:server: DISPATCH_TOKEN_SECRET is not set, and without it nlp-ms dispatches nothing.' >&2
+  echo '  Set it in your environment (it is never written in the repository), for example:' >&2
+  # shellcheck disable=SC2016 # a command for the reader to run, printed as written
+  echo '  export DISPATCH_TOKEN_SECRET="$(openssl rand -hex 32)"' >&2
+  exit 1
+fi
+
+server_port="${NLP_MS_LOCAL_PORT:-3456}"
+if ! [[ "$server_port" =~ ^[0-9]{1,5}$ ]] || (( 10#$server_port < 1 || 10#$server_port > 65535 )); then
+  echo "test:integration:server: NLP_MS_LOCAL_PORT must be a port number from 1 to 65535, not '${server_port}'." >&2
+  exit 1
+fi
+
+export IC_MS_BASE_URL="${IC_MS_BASE_URL:-http://localhost:3000}"
+export ID_MS_BASE_URL="${ID_MS_BASE_URL:-http://localhost:3001}"
+echo "test:integration:server: dispatching to IC-MS at ${IC_MS_BASE_URL} and ID-MS at ${ID_MS_BASE_URL}" >&2
+if [[ -z "${IC_MS_BEARER_TOKEN:-}" ]]; then
+  echo 'test:integration:server: IC_MS_BEARER_TOKEN is not set: creates go out without a bearer token, and the IC-MS stub refuses them (401).' >&2
+fi
+
+export KUBECONFIG=./kubeconfig-test.yaml
+export PORT="$((10#$server_port))"
+export NLP_MS_SESSION_DIR=./tmp/sessions
+export TRANSPORT_TYPE=http
+export QDRANT_URL=http://localhost:6335
+export QDRANT_CAPABILITIES_COLLECTION=capabilities-policies
+# The server exits at startup when its session directory does not exist, as in a fresh checkout.
+mkdir -p "${NLP_MS_SESSION_DIR}"
+
+exec node dist/mcp/server.js

@@ -1,0 +1,75 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
+  "name": "io.github.prageethwarnak/nlp-ms",
+  "description": "AI-powered development platform for Kubernetes deployments and intelligent automation",
+  "repository": {
+    "url": "https://git.example.com/example/nlp-ms",
+    "source": "github"
+  },
+  "version": "1.0.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@prageethw/nlp-ms",
+      "version": "1.0.0",
+      "transport": {
+        "type": "http",
+        "port": 3456
+      }
+    }
+  ],
+  "environmentVariables": [
+        {
+          "description": "Anthropic API key for Claude AI integration (required for deployments)",
+          "isRequired": true,
+          "format": "string",
+          "isSecret": true,
+          "name": "ANTHROPIC_API_KEY"
+        },
+        {
+          "description": "OpenAI API key for embeddings (patterns, policies, capabilities)",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": true,
+          "name": "OPENAI_API_KEY"
+        },
+        {
+          "description": "Qdrant Vector DB URL for patterns, policies, and capabilities storage",
+          "isRequired": false,
+          "format": "string",
+          "name": "QDRANT_URL",
+          "default": "http://localhost:6333"
+        },
+        {
+          "description": "Qdrant API key for authentication",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": true,
+          "name": "QDRANT_API_KEY"
+        },
+        {
+          "description": "Path to kubeconfig file for Kubernetes access",
+          "isRequired": false,
+          "format": "string",
+          "name": "KUBECONFIG"
+        },
+        {
+          "description": "Session storage directory for workflow persistence",
+          "isRequired": false,
+          "format": "string",
+          "name": "NLP_MS_SESSION_DIR"
+        },
+        {
+          "description": "Enable debug logging",
+          "isRequired": false,
+          "format": "string",
+          "name": "DEBUG_NLP_MS"
+        },
+        {
+          "description": "Documentation file pattern for discovery",
+          "isRequired": false,
+          "format": "string",
+          "name": "NLP_MS_DOC_PATTERN"
+        }
+      ]
+}

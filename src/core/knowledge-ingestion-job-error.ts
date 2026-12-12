@@ -1,0 +1,63 @@
+/**
+ * The Job runner's own failures (GitHub issue #385)
+ *
+ * A tiny module with no dependencies, like knowledge-ingest-conflict.ts: the runner throws it and manageKnowledge's
+ * Job-mode ingest tells it apart, and neither the caller nor a test that replaces the runner should need the runner's
+ * plugin machinery to do so.
+ */
+
+/**
+ * A failure the runner or the worker describes in its own words: a Job that reported the Failed condition or did not
+ * finish in time (with the pod diagnostics), a Job whose succeeded pod or result cannot be found, the worker's own failed
+ * result, or a configuration the runner cannot submit a Job with. Its text is the caller's to see.
+ *
+ * Every other error the runner throws carries a dependency's text, passed through unchanged: the plugin's message for a
+ * failed call, kubectl's for a failed submit, status query or log read, or the parser's for an unparsable result line.
+ * That text is for the server log, so the caller (manageKnowledge's Job-mode ingest) logs it and answers a fixed message
+ * naming the requestId instead.
+ */
+export class KnowledgeIngestionJobError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'KnowledgeIngestionJobError';
+  }
+}
+
+/**
+ * The numbers of a refusal of a request's size, all whole numbers and nothing from the request itself (GitHub issue #617,
+ * design D3). Each shape names the size of the one input that was too large next to the limit that input exceeded, so a
+ * `maxBytes` never sits beside the size of a different input:
+ *
+ * - the content: `contentBytes` and `maxBytes` (the content's own limit);
+ * - the metadata: `metadataBytes` and `maxBytes` (the metadata's own limit), and no `contentBytes`;
+ * - the uri: `uriBytes` and `maxBytes` (the uri's own limit), and no `contentBytes`;
+ * - the annotation of the Job: `contentBytes`, the bound `annotationBytes` and the limit `maxAnnotationBytes`.
+ *
+ * `contentLength`, the content's length in characters, is in every refusal, as in every INVALID_CONTENT error.
+ */
+export type KnowledgeIngestionRequestTooLargeDetails =
+  | { contentLength: number; contentBytes: number; maxBytes: number }
+  | { contentLength: number; metadataBytes: number; maxBytes: number }
+  | { contentLength: number; uriBytes: number; maxBytes: number }
+  | { contentLength: number; contentBytes: number; annotationBytes: number; maxAnnotationBytes: number };
+
+/**
+ * The runner refused a request that the cluster could not take as a Job, before submitting anything: the uri, the content or
+ * the metadata is longer than one environment value of the Job's container holds, or the Job's copy in its annotation would be
+ * over the cluster's limit (GitHub issue #617, OpenSpec change ingest-job-content-byte-limit). It is the caller's own input
+ * that is too large, so it carries `INVALID_CONTENT`, the code the ingest's content check answers with, and REST answers 400.
+ *
+ * The message and the details are the caller's to see: the message names the limit in bytes and the input, the details are
+ * numbers. Neither holds any part of the request.
+ */
+export class KnowledgeIngestionRequestTooLargeError extends KnowledgeIngestionJobError {
+  readonly code = 'INVALID_CONTENT' as const;
+
+  constructor(
+    message: string,
+    public readonly details: KnowledgeIngestionRequestTooLargeDetails
+  ) {
+    super(message);
+    this.name = 'KnowledgeIngestionRequestTooLargeError';
+  }
+}

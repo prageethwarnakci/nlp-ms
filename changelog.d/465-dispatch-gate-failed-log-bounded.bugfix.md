@@ -1,0 +1,5 @@
+## `resolveIntent`'s "Dispatch gate failed" warning logs a bounded, redacted error (issue #465)
+
+When `resolveIntent` could not build or sign a confirmation body, its `Dispatch gate failed: the confirmation body could not be built or signed` warning logged the exception's message unbounded and unredacted. Nothing thrown there today quotes a target id, but a future error could quote one the AI wrote or the caller posted, and a crafted value (very long, multi-line, or shaped like `user:pass@host` or a bearer token) would then have reached the server log verbatim. The error's class name, which is writable, was logged raw too. This change guards against that case; it does not close a leak that has happened.
+
+The `error` and `errorClass` fields are now bounded and redacted the way `dispatchIntent`'s `Could not bootstrap confirmation token` warning is (issue #424): the text is cut to 500 characters, the name to 100, each on one line with credential shapes redacted. A normal short message is logged as before and the field names are unchanged. The log was never visible to the caller, and the result of a gate failure (`dispatch: { ready: false }`) is unchanged.

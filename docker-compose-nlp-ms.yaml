@@ -1,0 +1,54 @@
+# DEPRECATED: This file is maintained for legacy blog post references only.
+# nlp-ms requires Kubernetes - use Helm chart deployment instead.
+# See: https://github.com/prageethwarnak/nlp-ms for Kubernetes setup instructions.
+#
+# Docker Compose configuration for nlp-ms MCP Server
+# Development and testing deployment with MCP server + Qdrant
+
+services:
+  # nlp-ms MCP Server
+  # Builds from local source by default (run `npm run build && npm pack` first
+  # so Dockerfile has a prageethw-nlp-ms-*.tgz to install). Set NLP_MS_IMAGE to
+  # use a pre-built image instead and skip the build.
+  nlp-ms:
+    image: ${NLP_MS_IMAGE:-nlp-ms-dev-local:latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nlp-ms
+    network_mode: "host"
+    environment:
+      # AI Provider Configuration (default: anthropic)
+      # Future: Add AI_PROVIDER variable here for alternative AI providers
+      # Required: Anthropic API key for AI analysis
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      # Required: OpenAI API key for embeddings (capabilities, policies, patterns)
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      # Qdrant Vector Database connection
+      QDRANT_URL: http://localhost:${QDRANT_PORT:-6333}
+      # Kubernetes configuration
+      KUBECONFIG: /root/.kube/config
+    volumes:
+      # Mount kubeconfig - uses standard KUBECONFIG environment variable
+      - ${KUBECONFIG:-~/.kube/config}:/root/.kube/config:ro
+    depends_on:
+      - qdrant
+
+  # Qdrant Vector Database
+  qdrant:
+    image: ${QDRANT_IMAGE:-qdrant/qdrant:latest}
+    container_name: ${QDRANT_NAME:-qdrant}
+    ports:
+      - "${QDRANT_PORT:-6333}:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    networks:
+      - nlp-ms-network
+
+volumes:
+  qdrant_data:
+    name: ${QDRANT_NAME:-qdrant}-data
+
+networks:
+  nlp-ms-network:
+    name: nlp-ms-network
