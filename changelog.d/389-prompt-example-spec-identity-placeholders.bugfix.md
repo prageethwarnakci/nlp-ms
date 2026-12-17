@@ -1,0 +1,5 @@
+## The AI Prompt's Success Example No Longer Offers a Specification IRI the Knowledge Base Does Not Serve
+
+The success example in the intent-resolution prompt showed a concrete `expressionIri` for `ispec-hss-001` whose host was not the one the knowledge base's spec identity catalogue serves. A model that copied it into the request body's `expression.iri` produced a body that IC-MS admission rejects, and, once the request body's ids are compared with the deterministic reading (#374), a result held with `VERIFICATION_CONTRADICTED` and no override.
+
+The example's `specification` values are now placeholders in the style of the request body template (`<resolved expression.iri>`), and the prompt tells the model to copy the specification id, spec key and IRI verbatim from the knowledge base's catalogue row. A new unit test reads every prompt file and the knowledge base with the production parsers, and fails when an example spec id, spec key, IRI or service type is neither a placeholder nor a value the knowledge base serves. See GitHub issue #389.

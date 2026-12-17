@@ -1,0 +1,68 @@
+{"input":{"nl":"create surgical slice in Sydney"},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":93}}
+{"input":{"nl":"create load balancer in Sydney DC","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":124}}
+{"input":{"nl":"spin up lb in Sydney","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":145}}
+{"input":{"nl":"create RAN energy slice in Sydney","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":160}}
+{"input":{"nl":"create surgical slice in western sydney","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":174}}
+{"input":{"nl":"surgical","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":189}}
+{"input":{"nl":"create load balancer in sydney dc","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":232}}
+{"input":{"nl":"optimize RAN energy in sydney with 30% power reduction","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":249}}
+{"input":{"nl":"setup load balancer in melbourne dc","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":265}}
+{"input":{"nl":"create load balancer in Sydney"},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":281}}
+{"input":{"nl":"optimize RAN energy in Sydney"},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":282}}
+{"input":{"nl":"create load balancer in Sydney DC with ethernet connection","submit":false},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":305}}
+{"input":{"nl":"create surgical slice in Sydney Hospital, prefered wireles than wired","submit":false},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":386}}
+{"input":{"nl":"create load balancer in Sydney DC with 99.99% availability","submit":false},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":404}}
+{"input":{"nl":"create surgical slice in unknown place"},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":416}}
+{"input":{"nl":"create load balancer in unknown place"},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":417}}
+{"input":{"nl":"optimize ran energy in unknown place"},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":418}}
+{"input":{"nl":"spin up LB in sydney","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":438}}
+{"input":{"nl":"provision lb surgical Sydney hospital with 99.99% availability"},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":454}}
+{"input":{"nl":"provision ran surgical slice in sydney"},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":471}}
+{"input":{"nl":"configure load balancer for RAN energy optimization in Melbourne"},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":496}}
+{"input":{"nl":"provision surgical slice with RAN coverage preservation in Sydney"},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":513}}
+{"input":{"nl":"optimize load balancing and RAN energy for surgical slice in Sydney hospital"},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":533}}
+{"input":{"nl":"create surgical slice in Melbourne","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":689}}
+{"input":{"nl":"create load balancer in Brisbane","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":744}}
+{"input":{"nl":"create RAN energy controller for Lagos","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":768}}
+{"input":{"nl":"create surgical slice in Perth","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":810}}
+{"input":{"nl":"create load balancer in Darwin","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":845}}
+{"input":{"nl":"get surgical slice in Sydney","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":906}}
+{"input":{"nl":"delete surgical slice","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":919}}
+{"input":{"nl":"slice","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":927}}
+{"input":{"nl":"submit my existing draft","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":958}}
+{"input":{"nl":"create surgical slice in NonExistentCity","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":970}}
+{"input":{"nl":"submit the load balancer","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":986}}
+{"input":{"nl":"create surgical slice in Sydney and Melbourne","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":1003}}
+{"input":{"nl":"surgical slice in Sydney","submit":true},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":1068}}
+{"input":{"nl":"submit the intent specification draft ${draftId}"},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":1310}}
+{"input":{"nl":"submit my intent specification draft"},"metadata":{"source":"tests/integration/tools/intent-resolution.test.ts","line":1341}}
+{"input":{"nl":"purple monkey dishwasher quantum flux capacitor","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":88}}
+{"input":{"nl":"create surgical slice, load balancer, and RAN energy optimization in Sydney Hospital all at once","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":99}}
+{"input":{"nl":"need 99.999% availability with under 5ms latency and zero packet loss","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":113}}
+{"input":{"nl":"provision a standard best-effort surgical slice with critical emergency priority in Sydney","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":127}}
+{"input":{"nl":"provision surgicle slise in sidny wif 99% availabelity","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":141}}
+{"input":{"nl":"lb syd","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":153}}
+{"input":{"nl":"urgent HA surgical slice with LB and RAN energy in Sydney Hospital with 99.999% availability and 5ms latency"},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":213}}
+{"input":{"nl":"draft a surgical slice for Sydney Hospital"},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":229}}
+{"input":{"nl":"CREATE SURGICAL SLICE IN SYDNEY HOSPITAL"},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":245}}
+{"input":{"nl":"surgical slice with load balancing in Sydney","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":273}}
+{"input":{"nl":"surgical slice with RAN energy in Sydney","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":302}}
+{"input":{"nl":"surgical slice on Sydney Hospital","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":317}}
+{"input":{"nl":"configure load balancer near Sydney","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":330}}
+{"input":{"nl":"provision RAN energy at Sydney Hospital","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":343}}
+{"input":{"nl":"   ","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":358}}
+{"input":{"nl":"!@#$%^&*()","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":368}}
+{"input":{"nl":"🏥 surgical slice in Sydney","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":377}}
+{"input":{"nl":"provision surgical slice in ${longLocation}with 99.99% availability"},"metadata":{"source":"tests/integration/tools/intent-edge-cases-1.test.ts","line":388}}
+{"input":{"nl":"what is the weather in London today","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-2.test.ts","line":133}}
+{"input":{"nl":"create load balancer with 99.99% availability","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-2.test.ts","line":146}}
+{"input":{"nl":"show me all active surgical slices in Sydney","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-2.test.ts","line":184}}
+{"input":{"nl":"delete the load balancer in Sydney","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-2.test.ts","line":207}}
+{"input":{"nl":"create a quantum computer in Sydney","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-2.test.ts","line":293}}
+{"input":{"nl":"surgical [slice] (sydney) for load.balancer?","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-2.test.ts","line":303}}
+{"input":{"nl":"in Sydney Hospital","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-2.test.ts","line":312}}
+{"input":{"nl":"42","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-2.test.ts","line":323}}
+{"input":{"nl":"emergency best-effort standard surgical slice in Sydney","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-2.test.ts","line":332}}
+{"input":{"nl":"<script>alert(","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-2.test.ts","line":348}}
+{"input":{"nl":"create surgical slice in Sydney with 200% availability","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-2.test.ts","line":376}}
+{"input":{"nl":"create surgical slice in Sydney with -10ms latency","submit":true},"metadata":{"source":"tests/integration/tools/intent-edge-cases-2.test.ts","line":389}}

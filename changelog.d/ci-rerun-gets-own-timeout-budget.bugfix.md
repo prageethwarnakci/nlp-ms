@@ -1,0 +1,1 @@
+CI's per-matrix-job "Run integration tests" step no longer shares one timeout budget between its initial run and its known-AI-transient-failure rerun. They're now two separate steps, each with its own independent `timeout-minutes`, so a slow initial pass can no longer leave a genuinely-recovering rerun starved of time and killed mid-flight.

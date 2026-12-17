@@ -1,0 +1,1 @@
+Knowledge base git-sync ingestion no longer embeds `README.md`/`index.md` files into Qdrant — they're navigation and schema documentation, not domain content, and were diluting semantic search results with irrelevant chunks.

@@ -1,0 +1,50 @@
+=== nlp-ms installed ===
+
+Authentication: Bearer token mode.
+  Set secrets.auth.token in values.yaml or create the Secret externally.
+{{- $pluginAuth := include "nlp-ms.pluginAuth" . | fromJson }}
+{{- if or $pluginAuth.enabled $pluginAuth.optOut }}
+
+Plugin authentication (agentic-tools, GitHub #619):
+{{- if $pluginAuth.enabled }}
+  POST /execute needs a bearer token. The plugin reads two, a server token and a worker token, from the keys "{{ $pluginAuth.serverKey }}" and
+  "{{ $pluginAuth.workerKey }}" of the Secret "{{ .Values.secrets.name }}", and does not start without them. The server uses the server token; the
+  KB sync, KB reconcile and ingest pods use the worker token, which reaches seven tools, only on the knowledge-base collection, and no kubectl_* tool.
+{{- if $pluginAuth.chartOwned }}
+  The chart owns that Secret in this release (a secrets.* value is supplied) and wrote both keys from secrets.pluginServerToken.token and
+  secrets.pluginWorkerToken.token. Do not add keys to it by hand. To rotate a token, change its value and run `helm upgrade --wait`: the
+  plugin and server pods roll together.
+{{- else }}
+  You own that Secret in this release (no secrets.* value is supplied), so the chart did not create it: both keys must be in it
+  (secrets.pluginServerToken.keyName and secrets.pluginWorkerToken.keyName name them; `openssl rand -hex 32` makes a token). Changing a Secret
+  you manage restarts nothing. If an install or upgrade ran before the keys were there, restart the server Deployment (the second command
+  below) once they are: a server that started without its token keeps none. To rotate a token, change the Secret, then restart both
+  Deployments, one after the other:
+    kubectl rollout restart deployment/{{ .Release.Name }}-agentic-tools -n {{ .Release.Namespace }}
+    kubectl rollout restart deployment/{{ include "nlp-ms.fullname" . }} -n {{ .Release.Namespace }}
+  Then look at the server's log for the plugin: it names a refusal (HTTP 401 or 403) as a warning.
+{{- end }}
+{{- else }}
+  AUTHENTICATION IS OFF (plugins.agentic-tools.auth.enabled is false): POST /execute is open to every pod that can reach the plugin, and the
+  plugin applies any manifest as its ServiceAccount (see serviceAccount.wildcardClusterRole for what that account may do). To turn it on, supply secrets.pluginServerToken and
+  secrets.pluginWorkerToken (see values.yaml) and set plugins.agentic-tools.auth.enabled=true.
+{{- end }}
+{{- if include "nlp-ms.pluginNetworkPolicy" . }}
+  A NetworkPolicy limits who can connect to the plugin: the server, the KB sync and KB reconcile pods and the ingest Job pods, on its port
+  only. A cluster network plugin (CNI) that does not enforce NetworkPolicy ignores it, so the policy then does nothing: the bearer token is
+  the control that always applies, and the policy is defence in depth. Switch it off with plugins.agentic-tools.networkPolicy.enabled=false.
+{{- end }}
+{{- end }}
+{{- if hasKey .Subcharts "qdrant" }}
+
+Qdrant (the chart's own, GitHub #725):
+{{- if include "nlp-ms.qdrantNetworkPolicy" . }}
+  It takes no API key. A NetworkPolicy limits who can connect to it: the agentic-tools plugin, on the REST port, and Qdrant's own pods.
+  Anything else (a Prometheus scrape, qdrant.ingress, a backup job, your own client) needs a NetworkPolicy of its own that admits it.
+  A cluster network plugin (CNI) that does not enforce NetworkPolicy ignores the policy, and then nothing protects this Qdrant: any pod
+  can read, change and delete the knowledge base. Switch the policy off with qdrant.networkPolicy.enabled=false.
+{{- else }}
+  NOTHING PROTECTS IT: it takes no API key and qdrant.networkPolicy.enabled is false, so any pod that can reach it, in any namespace,
+  can read, change and delete the knowledge base.
+{{- end }}
+{{- end }}

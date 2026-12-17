@@ -1,0 +1,1 @@
+The `resolution-reasoning-summary` spec now names `replaceDraft` among the operations whose result carries no `reasoning`, no `verification` and none of the identity holds, as `createSpecification` and `authorSpecDraft` already did (#491).

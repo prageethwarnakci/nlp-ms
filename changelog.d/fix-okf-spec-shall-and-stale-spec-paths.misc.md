@@ -1,0 +1,1 @@
+The `okf-frontmatter-schema` main spec now uses `SHALL` in its "no frontmatter block" requirement, so `openspec validate --all --strict` passes with no failures, and two comments in the Copilot provider unit test point at the archived change's current spec path (`openspec/specs/copilot-model-endpoint-routing/spec.md`) instead of its old active-change path; no behavior change.

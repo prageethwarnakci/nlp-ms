@@ -1,0 +1,7 @@
+## Bump `cross-spawn` to 7.1.2 (GHSA-ghv9-86vm-4v8m)
+
+`package-lock.json` resolved `cross-spawn` at 7.0.6, inside the range affected by `GHSA-ghv9-86vm-4v8m` (critical, command injection on Windows when spawning batch files; fixed in 7.1.0). The `Run dependency security audit` step (`better-npm-audit audit --level moderate`) exited 1 on it, so the `Security Analysis` check failed on `main` and on every open PR. It now resolves at 7.1.2 (the latest 7.x), as a single deduped copy used by `@modelcontextprotocol/sdk` and `posthog-node` (via `@posthog/core`) at runtime and by `eslint` in development. `better-npm-audit audit --level moderate` exits 0 and `npm audit` reports 0 vulnerabilities.
+
+The change is lockfile-only and touches one entry, `node_modules/cross-spawn`: `package.json` and `.nsprc` are untouched because the dependents' existing ranges (`^7.0.5`, `^7.0.6`) already allow 7.1.2, and 7.1.2 declares the same dependencies as 7.0.6 (`which`, `path-key`, `shebang-command`), all already satisfied by the lockfile. No other package moved, so the ai-sdk step kept minimal in #244 is unaffected. Major version 8.0.0 was not needed.
+
+Verified: `npm run build` and `npm run lint` are clean, and the unit tests that import `@modelcontextprotocol/sdk` plus the child-process `migrate-cli` test pass (8 files, 206 tests). The SDK's stdio transport, the runtime caller of `cross-spawn`, also completed a real client/server round trip against 7.1.2.

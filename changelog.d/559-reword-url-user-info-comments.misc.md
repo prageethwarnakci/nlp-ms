@@ -1,0 +1,3 @@
+## Source comments no longer spell out a URL with a password
+
+GitLab's pre-receive gitleaks hook rejected the export because two comments (in `src/interfaces/rest-api.ts` and `src/core/safe-error-text.ts`) illustrated a URL with user info as `scheme://user:secret@host`, which the "Password in URL" rule reads as a credential (issue #559). Both comments now describe the shape in words, as do two nearby comments that wrote `user:secret@host` without a scheme (`src/interfaces/header-redaction.ts` and a second one in `src/interfaces/rest-api.ts`). Comment text only: no code, behaviour or test changed. A scan of every path the export ships found no other URL with a password, AWS key id, private key header or provider token.

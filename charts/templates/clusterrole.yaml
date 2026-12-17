@@ -1,0 +1,52 @@
+{{- if .Values.serviceAccount.create -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "nlp-ms.fullname" . | quote }}
+  labels:
+    {{- include "nlp-ms.labels" . | nindent 4 }}
+  {{- $annotations := include "nlp-ms.annotations" (dict "global" .Values.annotations "local" nil) -}}
+  {{- if $annotations }}
+  annotations:
+    {{- $annotations | nindent 4 }}
+  {{- end }}
+rules:
+{{- if include "nlp-ms.wildcardClusterRole" . }}
+# serviceAccount.wildcardClusterRole=true: what this chart granted before GitHub issue #642, every verb below on every
+# resource of every API group, cluster-wide. It covers what the Role of the default install holds, so none is rendered.
+- apiGroups: ["*"]
+  resources: ["*"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["*"]
+  resources: ["*"]
+  verbs: ["create", "update", "patch", "delete"]
+# Non-resource URLs (discovery)
+- nonResourceURLs: ["*"]
+  verbs: ["get"]
+{{- else }}
+# One `get` of one named object per rule, for the `version` tool and the telemetry client. What the knowledge ingestion Job
+# needs is the Role in role.yaml. The discovery URLs and /version need no rule: the API server's system:discovery role gives
+# them to every authenticated account.
+# `version` tool, Kyverno detection: the ClusterPolicy CRD.
+- apiGroups: ["apiextensions.k8s.io"]
+  resources: ["customresourcedefinitions"]
+  resourceNames: ["clusterpolicies.kyverno.io"]
+  verbs: ["get"]
+# `version` tool, Kyverno detection: the validating webhook configuration.
+- apiGroups: ["admissionregistration.k8s.io"]
+  resources: ["validatingwebhookconfigurations"]
+  resourceNames: ["kyverno-resource-validating-webhook-cfg"]
+  verbs: ["get"]
+# `version` tool, Kyverno detection: the admission controller Deployment, in the kyverno namespace. This chart does not own
+# that namespace, so a Role cannot hold the rule.
+- apiGroups: ["apps"]
+  resources: ["deployments"]
+  resourceNames: ["kyverno-admission-controller"]
+  verbs: ["get"]
+# Telemetry (NLP_MS_TELEMETRY, off by default): the UID of this Namespace, hashed, is the anonymous cluster id.
+- apiGroups: [""]
+  resources: ["namespaces"]
+  resourceNames: ["kube-system"]
+  verbs: ["get"]
+{{- end }}
+{{- end }}

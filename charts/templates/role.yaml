@@ -1,0 +1,31 @@
+{{- if .Values.serviceAccount.create -}}
+{{- if not (include "nlp-ms.wildcardClusterRole" .) -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "nlp-ms.fullname" . | quote }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "nlp-ms.labels" . | nindent 4 }}
+  {{- $annotations := include "nlp-ms.annotations" (dict "global" .Values.annotations "local" nil) -}}
+  {{- if $annotations }}
+  annotations:
+    {{- $annotations | nindent 4 }}
+  {{- end }}
+rules:
+# What the knowledge ingestion Job needs. The server creates it in KNOWLEDGE_INGESTION_NAMESPACE, which the chart sets to the
+# release namespace, so the rules are in a Role and reach no other namespace. Not rendered with
+# serviceAccount.wildcardClusterRole=true: the wildcard ClusterRole covers them.
+# The server applies the Job (get, create), polls its status (get) and, on a timeout or a failed status query, deletes it.
+- apiGroups: ["batch"]
+  resources: ["jobs"]
+  verbs: ["get", "create", "delete"]
+# It lists the Job's pods, then reads the one it needs, and that pod's log (kubectl logs reads the pod first).
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list"]
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: ["get"]
+{{- end }}
+{{- end }}

@@ -1,0 +1,23 @@
+openapi: 3.1.0
+info: { title: Mini test catalogue, version: 0.0.1 }
+paths:
+  /intent:
+    post:
+      operationId: createIntent
+      x-service: ic-ms
+      x-safety-class: create
+      x-phase: 1
+      x-in-scope: true
+      x-requires-target: false
+      x-if-match: false
+  /intent/{id}:
+    get:
+      # Deliberately marked in-scope here (it is NOT in the real catalogue) to
+      # prove operation scope is data-driven: no classifier code change needed.
+      operationId: getIntent
+      x-service: ic-ms
+      x-safety-class: read
+      x-phase: 2
+      x-in-scope: true
+      x-requires-target: true
+      x-if-match: false

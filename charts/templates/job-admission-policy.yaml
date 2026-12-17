@@ -1,0 +1,357 @@
+{{- /*
+Which Jobs the cluster accepts from the ServiceAccount of the agentic-tools plugin (GitHub issue #659, OpenSpec change
+restrict-plugin-job-shape, design D1 to D6 and D10). The server creates the knowledge ingestion Job through the plugin's kubectl_apply,
+so the account has `create` on jobs (role.yaml), and RBAC cannot limit what a Job's pod holds. This policy admits from that
+account only a Job of the shape src/core/knowledge-ingestion-job.ts (buildKnowledgeIngestionJobManifest) builds. It is an
+allowlist: what the builder does not emit and Kubernetes does not default is refused.
+
+The expected values come from the server Deployment this chart renders, extraEnv included: the builder is a function of that
+env, and so is this file, so the two cannot be given different values. A change of the builder needs the same change here
+(tests/unit/helm/job-admission-policy.test.ts compares the two). Each value is stated in spec.variables.
+
+When it is rendered: nlp-ms.jobAdmissionPolicy (_job-admission-policy.tpl).
+*/}}
+{{- if include "nlp-ms.jobAdmissionPolicy" . }}
+{{- $deployment := include (print $.Template.BasePath "/deployment.yaml") . | fromYaml }}
+{{- if hasKey $deployment "Error" }}
+{{- fail (printf "job-admission-policy.yaml cannot read the rendered server Deployment: %s" (get $deployment "Error")) }}
+{{- end }}
+{{- /* The server's env by name. The Deployment holds each name once, an extraEnv entry in place of the chart's (GitHub #733). An
+       env entry wins over what the server loads with envFrom: the provider key references (GitHub #711) among them. */}}
+{{- $server := dict }}
+{{- range $name, $value := include "nlp-ms.ingestJobProviderKeys" . | trim | fromYaml }}
+{{- $_ := set $server $name (dict "name" $name "value" $value) }}
+{{- end }}
+{{- range (index $deployment.spec.template.spec.containers 0).env }}
+{{- $_ := set $server .name . }}
+{{- end }}
+{{- /* What the builder reads and the policy states. Not the key variables: their values are never put in the policy. */}}
+{{- $env := dict }}
+{{- range $name := list "KNOWLEDGE_INGESTION_PLUGIN_URL" "EMBEDDINGS_PROVIDER" "EMBEDDINGS_MODEL" "EMBEDDINGS_DIMENSIONS" "EMBEDDINGS_BASE_URL" "CUSTOM_EMBEDDINGS_BASE_URL" "AWS_REGION" "KNOWLEDGE_INGESTION_CORPORATE_CA_CONFIGMAP" "KNOWLEDGE_INGESTION_CORPORATE_CA_KEY" "KNOWLEDGE_INGESTION_SECRET_NAME" "KNOWLEDGE_INGESTION_OPENAI_KEY_NAME" "KNOWLEDGE_INGESTION_GOOGLE_KEY_NAME" "KNOWLEDGE_INGESTION_CUSTOM_EMBEDDINGS_KEY_NAME" "KNOWLEDGE_INGESTION_PLUGIN_TOKEN_KEY_NAME" "KNOWLEDGE_INGESTION_AI_PROVIDER_SECRET_NAME" "KNOWLEDGE_INGESTION_AI_PROVIDER_KEY_NAME" "KNOWLEDGE_INGESTION_GENERATIVE_AI_PROVIDER_SECRET_NAME" "KNOWLEDGE_INGESTION_GENERATIVE_AI_PROVIDER_KEY_NAME" "KNOWLEDGE_INGESTION_NAMESPACE" "KNOWLEDGE_INGESTION_JOB_IMAGE" "KNOWLEDGE_INGESTION_SERVICE_ACCOUNT_NAME" "KNOWLEDGE_INGESTION_IMAGE_PULL_POLICY" "KNOWLEDGE_INGESTION_POD_SECURITY_CONTEXT" "KNOWLEDGE_INGESTION_CONTAINER_SECURITY_CONTEXT" "KNOWLEDGE_INGESTION_RESOURCES" }}
+{{- $entry := get $server $name | default dict }}
+{{- if hasKey $entry "valueFrom" }}
+{{- fail (printf "%s is set through valueFrom (extraEnv), so the chart cannot state the Job to admit from the plugin's ServiceAccount. Set a literal value, or set serviceAccount.jobAdmissionPolicy.enabled=false (GitHub issue #659)." $name) }}
+{{- end }}
+{{- $value := get $entry "value" }}
+{{- $value = ternary "" (toString $value) (kindIs "invalid" $value) }}
+{{- if or (contains "$(" $value) (contains "$$" $value) }}
+{{- fail (printf "%s holds a $(NAME) expansion or a $$ escape, which Kubernetes rewrites in the server's env, so the chart cannot state the Job to admit from the plugin's ServiceAccount. Set a value without them, or set serviceAccount.jobAdmissionPolicy.enabled=false (GitHub issue #659)." $name) }}
+{{- end }}
+{{- $_ := set $env $name $value }}
+{{- end }}
+{{- /* The env the builder emits, mirroring buildWorkerEnv: a blank value is unset (getEnvValue), except where the builder
+       reads process.env itself (the plugin URL, the provider, the namespace, the image, the pull policy). */}}
+{{- $envOrder := list "NLP_MS_PLUGINS_CONFIG" "EMBEDDINGS_PROVIDER" "KNOWLEDGE_INGESTION_URI" "KNOWLEDGE_INGESTION_CONTENT" "KNOWLEDGE_INGESTION_METADATA" "KNOWLEDGE_INGESTION_REQUEST_ID" "EMBEDDINGS_MODEL" "EMBEDDINGS_DIMENSIONS" "EMBEDDINGS_BASE_URL" "CUSTOM_EMBEDDINGS_BASE_URL" "AWS_REGION" "NODE_EXTRA_CA_CERTS" "OPENAI_API_KEY" "AI_PROVIDER_KEY" "GENERATIVE_AI_PROVIDER_KEY" "EMBEDDINGS_API_KEY" }}
+{{- $callerEnv := list "KNOWLEDGE_INGESTION_URI" "KNOWLEDGE_INGESTION_CONTENT" "KNOWLEDGE_INGESTION_METADATA" "KNOWLEDGE_INGESTION_REQUEST_ID" }}
+{{- /* The worker's plugin token (GitHub #619): with a key name the builder names the variable in the plugins config and adds it
+       last, as a reference to that key and never a value; with a key name and no Secret name it builds no Job. tokenEnvVar is
+       part of an exact value: a free one would let a caller name a key variable and have the worker send it as its token. */}}
+{{- $secretName := get $env "KNOWLEDGE_INGESTION_SECRET_NAME" }}
+{{- $tokenKey := get $env "KNOWLEDGE_INGESTION_PLUGIN_TOKEN_KEY_NAME" }}
+{{- $secretEnv := dict }}
+{{- $tokenEnvVar := "" }}
+{{- if trim $tokenKey }}
+{{- if not (trim $secretName) }}
+{{- fail "KNOWLEDGE_INGESTION_PLUGIN_TOKEN_KEY_NAME is set and KNOWLEDGE_INGESTION_SECRET_NAME is blank, so the server can build no ingestion Job and the chart cannot state the Job to admit. Set the Secret name, or set serviceAccount.jobAdmissionPolicy.enabled=false." }}
+{{- end }}
+{{- $_ := set $secretEnv "PLUGIN_AUTH_AGENTIC_TOOLS" (list $secretName $tokenKey) }}
+{{- $envOrder = append $envOrder "PLUGIN_AUTH_AGENTIC_TOOLS" }}
+{{- $tokenEnvVar = ",\"tokenEnvVar\":\"PLUGIN_AUTH_AGENTIC_TOOLS\"" }}
+{{- end }}
+{{- $exactEnv := dict
+      "NLP_MS_PLUGINS_CONFIG" (printf "[{\"name\":\"agentic-tools\",\"url\":%s,\"required\":true%s}]" (toRawJson (get $env "KNOWLEDGE_INGESTION_PLUGIN_URL")) $tokenEnvVar)
+      "EMBEDDINGS_PROVIDER" (get $env "EMBEDDINGS_PROVIDER" | default "openai") }}
+{{- range $name := list "EMBEDDINGS_MODEL" "EMBEDDINGS_DIMENSIONS" "EMBEDDINGS_BASE_URL" "CUSTOM_EMBEDDINGS_BASE_URL" "AWS_REGION" }}
+{{- if trim (get $env $name) }}
+{{- $_ := set $exactEnv $name (get $env $name) }}
+{{- end }}
+{{- end }}
+{{- $volumes := list }}
+{{- $volumeMounts := list }}
+{{- $caConfigMap := get $env "KNOWLEDGE_INGESTION_CORPORATE_CA_CONFIGMAP" }}
+{{- if trim $caConfigMap }}
+{{- $caPath := "/etc/ssl/certs/corporate-ca.pem" }}
+{{- $caKey := get $env "KNOWLEDGE_INGESTION_CORPORATE_CA_KEY" }}
+{{- if not (trim $caKey) }}
+{{- $caKey = "corporate-ca.pem" }}
+{{- end }}
+{{- $_ := set $exactEnv "NODE_EXTRA_CA_CERTS" $caPath }}
+{{- /* 420 (0644) is the defaultMode the API server fills in. */}}
+{{- $volumes = list (dict "name" "corporate-ca" "configMap" (dict "name" $caConfigMap "defaultMode" 420)) }}
+{{- $volumeMounts = list (dict "name" "corporate-ca" "mountPath" $caPath "subPath" $caKey "readOnly" true) }}
+{{- end }}
+{{- /* A key is a secretKeyRef when the builder has a Secret name and a key name, from the first pair of variables that holds
+       both (buildSecretOrValueEnv; the provider keys, GitHub #711); otherwise it is the server's own value, which the chart does
+       not know, or nothing. */}}
+{{- $openai := list "KNOWLEDGE_INGESTION_SECRET_NAME" "KNOWLEDGE_INGESTION_OPENAI_KEY_NAME" }}
+{{- $embeddings := list "KNOWLEDGE_INGESTION_SECRET_NAME" "KNOWLEDGE_INGESTION_CUSTOM_EMBEDDINGS_KEY_NAME" }}
+{{- $google := list "KNOWLEDGE_INGESTION_SECRET_NAME" "KNOWLEDGE_INGESTION_GOOGLE_KEY_NAME" }}
+{{- $provider := list "KNOWLEDGE_INGESTION_AI_PROVIDER_SECRET_NAME" "KNOWLEDGE_INGESTION_AI_PROVIDER_KEY_NAME" }}
+{{- $generative := list "KNOWLEDGE_INGESTION_GENERATIVE_AI_PROVIDER_SECRET_NAME" "KNOWLEDGE_INGESTION_GENERATIVE_AI_PROVIDER_KEY_NAME" }}
+{{- $literalEnv := list }}
+{{- range $key := list (list "OPENAI_API_KEY" $openai) (list "AI_PROVIDER_KEY" $google $provider) (list "GENERATIVE_AI_PROVIDER_KEY" $google $generative) (list "EMBEDDINGS_API_KEY" $embeddings) }}
+{{- $name := index $key 0 }}
+{{- range $pair := rest $key }}
+{{- $secret := get $env (index $pair 0) }}
+{{- $keyName := get $env (index $pair 1) }}
+{{- if and (not (hasKey $secretEnv $name)) (trim $secret) (trim $keyName) }}
+{{- $_ := set $secretEnv $name (list $secret $keyName) }}
+{{- end }}
+{{- end }}
+{{- if not (hasKey $secretEnv $name) }}
+{{- $literalEnv = append $literalEnv $name }}
+{{- end }}
+{{- end }}
+{{- $requiredEnv := list }}
+{{- range $name := $envOrder }}
+{{- if or (hasKey $exactEnv $name) (hasKey $secretEnv $name) (has $name $callerEnv) }}
+{{- $requiredEnv = append $requiredEnv $name }}
+{{- end }}
+{{- end }}
+{{- $serviceAccount := get $env "KNOWLEDGE_INGESTION_SERVICE_ACCOUNT_NAME" }}
+{{- if not (trim $serviceAccount) }}
+{{- $serviceAccount = "" }}
+{{- end }}
+{{- $podContext := include "nlp-ms.envObject" (dict "name" "KNOWLEDGE_INGESTION_POD_SECURITY_CONTEXT" "raw" (get $env "KNOWLEDGE_INGESTION_POD_SECURITY_CONTEXT")) | fromJson }}
+{{- $containerContext := include "nlp-ms.envObject" (dict "name" "KNOWLEDGE_INGESTION_CONTAINER_SECURITY_CONTEXT" "raw" (get $env "KNOWLEDGE_INGESTION_CONTAINER_SECURITY_CONTEXT")) | fromJson }}
+{{- /* Only the names of the resources are stated, not the quantities, which the API server rewrites (design D6). */}}
+{{- $resources := include "nlp-ms.envObject" (dict "name" "KNOWLEDGE_INGESTION_RESOURCES" "raw" (get $env "KNOWLEDGE_INGESTION_RESOURCES")) | fromJson }}
+{{- if get $resources "claims" }}
+{{- fail "KNOWLEDGE_INGESTION_RESOURCES (knowledge.ingestionJob.resources) sets claims, which the ingestion Job cannot use: it declares no resourceClaims. Remove them." }}
+{{- end }}
+{{- $resourceNames := dict }}
+{{- range $kind := list "requests" "limits" }}
+{{- $of := get $resources $kind }}
+{{- $names := list }}
+{{- if kindIs "map" $of }}
+{{- $names = keys $of | sortAlpha }}
+{{- end }}
+{{- $_ := set $resourceNames $kind $names }}
+{{- end }}
+{{- $name := printf "%s.%s.ingest-job-shape" (include "nlp-ms.fullname" .) .Release.Namespace }}
+{{- $annotations := include "nlp-ms.annotations" (dict "global" .Values.annotations "local" nil) }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name | quote }}
+  labels:
+    {{- include "nlp-ms.labels" . | nindent 4 }}
+  {{- if $annotations }}
+  annotations:
+    {{- $annotations | nindent 4 }}
+  {{- end }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["batch"]
+      apiVersions: ["v1"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["jobs"]
+  # The requester, not the Job, so no field a Job can leave out takes it outside the policy (design D1).
+  matchConditions:
+  - name: plugin-service-account
+    expression: {{ printf "request.userInfo.username == %s" (toRawJson (printf "system:serviceaccount:%s:%s" .Release.Namespace (include "nlp-ms.serviceAccountName" .))) | toJson }}
+  variables:
+  # The expected values.
+  - name: jobNamespace
+    expression: {{ toRawJson (get $env "KNOWLEDGE_INGESTION_NAMESPACE" | default "nlp-ms") | toJson }}
+  - name: jobServiceAccount
+    expression: {{ toRawJson $serviceAccount | toJson }}
+  - name: jobImage
+    expression: {{ toRawJson (get $env "KNOWLEDGE_INGESTION_JOB_IMAGE") | toJson }}
+  - name: jobPullPolicy
+    expression: {{ toRawJson (get $env "KNOWLEDGE_INGESTION_IMAGE_PULL_POLICY" | default "IfNotPresent") | toJson }}
+  - name: jobCommand
+    expression: {{ toRawJson (list "node" "/usr/local/lib/node_modules/@prageethw/nlp-ms/dist/jobs/knowledge-ingest-worker.js") | toJson }}
+  - name: envOrder
+    expression: {{ toRawJson $envOrder | toJson }}
+  - name: requiredEnv
+    expression: {{ toRawJson $requiredEnv | toJson }}
+  - name: exactEnv
+    expression: {{ toRawJson $exactEnv | toJson }}
+  - name: secretEnv
+    expression: {{ toRawJson $secretEnv | toJson }}
+  - name: callerEnv
+    expression: {{ toRawJson $callerEnv | toJson }}
+  - name: literalEnv
+    expression: {{ toRawJson $literalEnv | toJson }}
+  - name: jobVolumes
+    expression: {{ include "nlp-ms.celLiteral" $volumes | toJson }}
+  - name: jobVolumeMounts
+    expression: {{ include "nlp-ms.celLiteral" $volumeMounts | toJson }}
+  - name: podSecurityContext
+    expression: {{ include "nlp-ms.celLiteral" $podContext | toJson }}
+  - name: containerSecurityContext
+    expression: {{ include "nlp-ms.celLiteral" $containerContext | toJson }}
+  - name: requestNames
+    expression: {{ toRawJson (get $resourceNames "requests") | toJson }}
+  - name: limitNames
+    expression: {{ toRawJson (get $resourceNames "limits") | toJson }}
+  # The fields that may be present: those the builder sets and those the API server adds.
+  - name: jobSpecFields
+    expression: {{ toRawJson (list "backoffLimit" "completionMode" "completions" "manualSelector" "parallelism" "podReplacementPolicy" "selector" "suspend" "template" "ttlSecondsAfterFinished") | toJson }}
+  - name: templateMetadataFields
+    expression: {{ toRawJson (list "creationTimestamp" "labels") | toJson }}
+  - name: podLabelFields
+    expression: {{ toRawJson (list "app" "component" "jobName" "batch.kubernetes.io/controller-uid" "batch.kubernetes.io/job-name" "controller-uid" "job-name") | toJson }}
+  - name: podSpecFields
+    expression: {{ toRawJson (list "automountServiceAccountToken" "containers" "dnsPolicy" "restartPolicy" "schedulerName" "securityContext" "serviceAccount" "serviceAccountName" "terminationGracePeriodSeconds" "volumes") | toJson }}
+  - name: containerFields
+    expression: {{ toRawJson (list "command" "env" "image" "imagePullPolicy" "name" "resources" "securityContext" "terminationMessagePath" "terminationMessagePolicy" "volumeMounts") | toJson }}
+  # Parts of the Job under review.
+  - name: pod
+    expression: "object.spec.template.spec"
+  - name: container
+    expression: "variables.pod.containers[0]"
+  - name: env
+    expression: "has(variables.container.env) ? dyn(variables.container.env) : dyn([])"
+  - name: envPositions
+    expression: "variables.env.map(e, variables.envOrder.indexOf(string(e.name)))"
+  - name: requests
+    expression: "has(variables.container.resources) && has(variables.container.resources.requests) ? dyn(variables.container.resources.requests) : dyn({})"
+  - name: limits
+    expression: "has(variables.container.resources) && has(variables.container.resources.limits) ? dyn(variables.container.resources.limits) : dyn({})"
+  # A key the chart does not know may hold any text, `$(` included, but no `$(NAME)` that Kubernetes would expand into a
+  # Secret: NAME an entry this policy pins to a secretKeyRef that comes BEFORE this one (envOrder, which the validations
+  # enforce), since a later entry is not expanded.
+  # The pattern (RE2) reads the value as the kubelet does (kubernetes third_party/forked/golang/expansion), once, from the
+  # left, in the pieces `$$` (one `$`), `$(` to the first `)` (one reference, to whatever name stands between), `$` with
+  # any other character, and any other character. It matches only if `$(NAME)` is read as one of those references. The second
+  # character tells the pieces apart, so a value is read one way only. An unclosed `$(` is none of them and needs no
+  # piece: no `)` follows it, so no reference does either.
+  - name: badLiterals
+    expression: >-
+      variables.env.filter(e, e.name in variables.literalEnv && (has(e.valueFrom) || (has(e.value)
+      && variables.secretEnv.exists(n, variables.envOrder.indexOf(n) < variables.envOrder.indexOf(string(e.name))
+      && e.value.matches(r'^(?:[^$]|\$\$|\$\([^)]*\)|\$[^$(])*\$\(' + n + r'\)')))))
+  validations:
+  - message: "only the ingestion Job: the namespace differs"
+    expression: "request.namespace == variables.jobNamespace"
+  - message: "only the ingestion Job: the name does not start with kb-ingest-"
+    expression: "object.metadata.name.startsWith('kb-ingest-')"
+  - message: "only the ingestion Job: the Job spec has a field it does not set"
+    expression: "dyn(object.spec).all(k, k in variables.jobSpecFields)"
+  - message: "only the ingestion Job: backoffLimit, ttlSecondsAfterFinished or a default of the Job spec differs"
+    expression: >-
+      has(object.spec.backoffLimit) && object.spec.backoffLimit == 1
+      && has(object.spec.ttlSecondsAfterFinished)
+      && (!has(object.spec.completions) || object.spec.completions == 1)
+      && (!has(object.spec.parallelism) || object.spec.parallelism == 1)
+      && (!has(object.spec.completionMode) || object.spec.completionMode == 'NonIndexed')
+      && (!has(object.spec.suspend) || object.spec.suspend == false)
+      && (!has(object.spec.manualSelector) || object.spec.manualSelector == false)
+      && (!has(object.spec.podReplacementPolicy) || object.spec.podReplacementPolicy == 'TerminatingOrFailed')
+  - message: "only the ingestion Job: the selector is not the generated one"
+    expression: >-
+      !has(object.spec.selector)
+      || (dyn(object.spec.selector).all(k, k == 'matchLabels')
+      && (!has(object.spec.selector.matchLabels)
+      || object.spec.selector.matchLabels.all(k, k == 'batch.kubernetes.io/controller-uid' || k == 'controller-uid')))
+  - message: "only the ingestion Job: the pod template metadata holds more than labels"
+    expression: >-
+      dyn(object.spec.template).all(k, k == 'metadata' || k == 'spec')
+      && dyn(object.spec.template.metadata).all(k, k in variables.templateMetadataFields
+      && (k != 'creationTimestamp' || dyn(object.spec.template.metadata)[k] == null))
+  # A Service of the release selects pods by label, and would send this Job's pod requests that hold bearer tokens (design D4).
+  - message: "only the ingestion Job: the pod labels differ"
+    expression: >-
+      has(object.spec.template.metadata.labels)
+      && object.spec.template.metadata.labels.all(k, k in variables.podLabelFields)
+      && 'app' in object.spec.template.metadata.labels
+      && object.spec.template.metadata.labels['app'] == 'nlp-ms'
+      && 'component' in object.spec.template.metadata.labels
+      && object.spec.template.metadata.labels['component'] == 'knowledge-ingestion'
+      && 'jobName' in object.spec.template.metadata.labels
+      && ['jobName', 'job-name', 'batch.kubernetes.io/job-name'].all(n,
+      !(n in object.spec.template.metadata.labels) || object.spec.template.metadata.labels[n] == object.metadata.name)
+  - message: "only the ingestion Job: the pod spec has a field it does not set"
+    expression: "dyn(variables.pod).all(k, k in variables.podSpecFields)"
+  - message: "only the ingestion Job: the ServiceAccount differs"
+    expression: >-
+      (has(variables.pod.serviceAccountName) ? variables.pod.serviceAccountName : '') == variables.jobServiceAccount
+      && (!has(variables.pod.serviceAccount) || variables.pod.serviceAccount == variables.jobServiceAccount)
+  - message: "only the ingestion Job: it mounts no ServiceAccount token and never restarts"
+    expression: >-
+      has(variables.pod.automountServiceAccountToken) && variables.pod.automountServiceAccountToken == false
+      && has(variables.pod.restartPolicy) && variables.pod.restartPolicy == 'Never'
+  - message: "only the ingestion Job: a default of the pod spec differs"
+    expression: >-
+      (!has(variables.pod.dnsPolicy) || variables.pod.dnsPolicy == 'ClusterFirst')
+      && (!has(variables.pod.schedulerName) || variables.pod.schedulerName == 'default-scheduler')
+      && (!has(variables.pod.terminationGracePeriodSeconds) || variables.pod.terminationGracePeriodSeconds == 30)
+  - message: "only the ingestion Job: the pod securityContext differs"
+    expression: "(has(variables.pod.securityContext) ? dyn(variables.pod.securityContext) : dyn({})) == dyn(variables.podSecurityContext)"
+  - message: "only the ingestion Job: it has one container, knowledge-ingest"
+    expression: "size(variables.pod.containers) == 1 && variables.container.name == 'knowledge-ingest'"
+  - message: "only the ingestion Job: the container has a field it does not set"
+    expression: "dyn(variables.container).all(k, k in variables.containerFields)"
+  - message: "only the ingestion Job: the image, pull policy or command differs"
+    expression: >-
+      has(variables.container.image) && variables.container.image == variables.jobImage
+      && has(variables.container.imagePullPolicy) && variables.container.imagePullPolicy == variables.jobPullPolicy
+      && has(variables.container.command) && dyn(variables.container.command) == dyn(variables.jobCommand)
+  - message: "only the ingestion Job: a default of the container differs"
+    expression: >-
+      (!has(variables.container.terminationMessagePath) || variables.container.terminationMessagePath == '/dev/termination-log')
+      && (!has(variables.container.terminationMessagePolicy) || variables.container.terminationMessagePolicy == 'File')
+  - message: "only the ingestion Job: the container securityContext differs"
+    expression: "(has(variables.container.securityContext) ? dyn(variables.container.securityContext) : dyn({})) == dyn(variables.containerSecurityContext)"
+  - message: "only the ingestion Job: the resources differ in more than their quantities"
+    expression: >-
+      (!has(variables.container.resources) || dyn(variables.container.resources).all(k, k == 'requests' || k == 'limits'))
+      && size(variables.requests) == size(variables.requestNames) && variables.requestNames.all(n, n in variables.requests)
+      && size(variables.limits) == size(variables.limitNames) && variables.limitNames.all(n, n in variables.limits)
+  - message: "only the ingestion Job: the volumes differ"
+    expression: "(has(variables.pod.volumes) ? dyn(variables.pod.volumes) : dyn([])) == dyn(variables.jobVolumes)"
+  - message: "only the ingestion Job: the volume mounts differ"
+    expression: "(has(variables.container.volumeMounts) ? dyn(variables.container.volumeMounts) : dyn([])) == dyn(variables.jobVolumeMounts)"
+  - message: "only the ingestion Job: an env entry it does not have"
+    expression: >-
+      variables.env.all(e, dyn(e).all(k, k == 'name' || k == 'value' || k == 'valueFrom')
+      && (e.name in variables.exactEnv || e.name in variables.secretEnv
+      || e.name in variables.callerEnv || e.name in variables.literalEnv))
+  # Kubernetes expands $(NAME) in a value from the entries before it: the order keeps the caller's text ahead of every Secret.
+  - message: "only the ingestion Job: env entries are repeated or out of order"
+    expression: >-
+      size(variables.env) <= size(variables.envOrder) && variables.envPositions.isSorted()
+      && variables.envPositions.all(p, variables.envPositions.indexOf(p) == variables.envPositions.lastIndexOf(p))
+  - message: "only the ingestion Job: an env entry is missing"
+    expression: "variables.requiredEnv.all(n, variables.env.exists(e, e.name == n))"
+  - message: "only the ingestion Job: an env value differs from the release's"
+    expression: >-
+      variables.env.all(e, !(e.name in variables.exactEnv)
+      || (!has(e.valueFrom) && has(e.value) && e.value == variables.exactEnv[e.name]))
+  - message: "only the ingestion Job: an env entry reads another Secret value"
+    expression: >-
+      variables.env.all(e, !(e.name in variables.secretEnv)
+      || (!has(e.value) && has(e.valueFrom) && dyn(e.valueFrom).all(k, k == 'secretKeyRef') && has(e.valueFrom.secretKeyRef)
+      && dyn(e.valueFrom.secretKeyRef).all(k, k == 'name' || k == 'key' || k == 'optional')
+      && e.valueFrom.secretKeyRef.name == variables.secretEnv[e.name][0]
+      && e.valueFrom.secretKeyRef.key == variables.secretEnv[e.name][1]
+      && has(e.valueFrom.secretKeyRef.optional) && e.valueFrom.secretKeyRef.optional == true))
+  # The uri, content, metadata and request id: any literal. No string function runs on them (the content is up to 131 KB).
+  - message: "only the ingestion Job: a caller value is not a literal"
+    expression: "variables.env.all(e, !(e.name in variables.callerEnv) || !has(e.valueFrom))"
+  # A key the chart does not know may follow Secret-backed entries, so it must not expand one of them (variables.badLiterals).
+  # The message names the entry, never its value.
+  - message: "only the ingestion Job: a key value is not a literal, or refers to an earlier Secret-backed entry"
+    messageExpression: >-
+      'only the ingestion Job: a key value is not a literal, or refers to an earlier Secret-backed entry: '
+      + string(variables.badLiterals[0].name)
+    expression: "size(variables.badLiterals) == 0"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name | quote }}
+  labels:
+    {{- include "nlp-ms.labels" . | nindent 4 }}
+  {{- if $annotations }}
+  annotations:
+    {{- $annotations | nindent 4 }}
+  {{- end }}
+spec:
+  policyName: {{ $name | quote }}
+  validationActions: ["Deny"]
+{{- end }}

@@ -1,0 +1,89 @@
+---
+# Deterministic AI provider stub for integration tests (opt-in: AI_STUB=true)
+# An OpenAI-compatible chat-completions server whose answers a test scripts through its admin API.
+# Namespace and ConfigMap are created by the test runner
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stub-ai-provider
+  namespace: stub-services
+  labels:
+    app: stub-ai-provider
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: stub-ai-provider
+  template:
+    metadata:
+      labels:
+        app: stub-ai-provider
+    spec:
+      # The stub never calls the Kubernetes API, so the pod gets no service account token.
+      automountServiceAccountToken: false
+      containers:
+        - name: server
+          image: node:20-alpine
+          imagePullPolicy: IfNotPresent
+          workingDir: /app
+          command:
+            - node
+            - stub-ai-provider-server.js
+          ports:
+            - containerPort: 3002
+              name: http
+          env:
+            - name: AI_STUB_PORT
+              value: "3002"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 1
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+              # The stub writes nothing to disk; its only output is a short log.
+              ephemeral-storage: "32Mi"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+              ephemeral-storage: "128Mi"
+          volumeMounts:
+            - name: server-code
+              mountPath: /app
+              readOnly: true
+      volumes:
+        - name: server-code
+          configMap:
+            name: stub-ai-provider-code
+            defaultMode: 0755
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: stub-ai-provider
+  namespace: stub-services
+  labels:
+    app: stub-ai-provider
+spec:
+  type: ClusterIP
+  selector:
+    app: stub-ai-provider
+  ports:
+    - port: 3002
+      targetPort: 3002
+      protocol: TCP
+      name: http

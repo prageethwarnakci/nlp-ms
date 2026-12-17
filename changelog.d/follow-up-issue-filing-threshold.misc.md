@@ -1,0 +1,1 @@
+Agents now open a follow-up issue only for a defect or gap that rates `priority: p1` or `p2`; anything lower is recorded under Known limitations in the PR description. Before filing they search open and closed issues, and they do not refile one that was closed as "not planned". This replaces the earlier rule that every defect found but not fixed becomes an issue.

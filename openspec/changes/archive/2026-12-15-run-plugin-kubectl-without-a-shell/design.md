@@ -1,0 +1,140 @@
+## Context
+
+See proposal.md for the motivation. Line numbers are those of `main` at `17fc74aa` and were read, not run, unless a statement says a run was made. The runs of Node and of the tools recorded here were made with Node v26.15.0 on macOS on 2026-12-15. The plugin image is `node:24-alpine` (`packages/agentic-tools/Dockerfile:6`), whose `sh` is BusyBox ash; the one run in the plugin pod is recorded under "Live check".
+
+**The runner.** `executeKubectl(args, config)` (`base.ts:137-209`) builds `command = buildKubectlCommand(args, config)` (`:138`): the word `kubectl`, then `--kubeconfig`, `--context` and `--namespace` each followed by `escapeShellArg(value)` when `config` sets it (`:112-122`), then `escapeShellArg(arg)` for each argument (`:124`), joined by a space (`:126`). `escapeShellArg` returns `""` for an empty or non-string argument (`:93-95`), the argument itself when it matches `^[a-zA-Z0-9._/:=-]+$` (`:98-100`), and otherwise the argument in double quotes with `"` and `\` escaped (`:103`). The timeout is `config?.timeout || 30000` (`:139`).
+- With a non-empty `config.stdin` the string goes to `spawn('sh', ['-c', command], { timeout })` (`:154-156`). Stdout and stderr are each decoded by one `StringDecoder` (`:149-163`, the fix of #355). On `close`, a non-zero code rejects with `kubectl command failed: ${stderr || stdout}` (`:173-174`), other stderr that is not ignorable rejects with `kubectl command failed: ${stderr}` (`:175-176`), and otherwise `stdout.trim()` resolves (`:178`). The input is written and closed (`:183-184`). A `spawn` error rejects with that error (`:166`).
+- Without stdin the string goes to `execAsync(command, { timeout, maxBuffer: 100 * 1024 * 1024 })` (`:190-193`). Other stderr throws `kubectl command failed: ${stderr}` (`:195-197`), an error whose `code` is `ENOENT` becomes `kubectl binary not found. Please install kubectl and ensure it's in your PATH.` (`:202-204`), and stdout is returned trimmed (`:199`).
+- Ignorable stderr is stderr that includes `Warning` or `No resources found` (`:214-217`).
+
+**The callers** are the five tool handlers and the in-repo call sites of those tools; the survey is below. According to `docs/analysis/plugin-boundary.md:67-90`, the plugin's tool list is not handed to an AI tool loop and the plugin is reached by hardcoded `invokePluginTool(...)` calls, so the in-repo call sites are the callers known today. Anything that can POST `/execute` to the plugin can call a tool; the Service is ClusterIP-only and #619 (open pull request #650) restricts the caller to the server credential.
+
+**Earlier decisions.** Engram holds no decision about the runner (searched on 2026-12-15 for "executeKubectl shell escapeShellArg kubectl runner" and for "plugin kubectl sh -c command injection": no result). The guard is Engram #3106 (`architecture/kubectl-exec-command-guard`) and "The guard in one statement" in `openspec/changes/archive/2026-12-15-fix-kubectl-exec-denylist-flag-bypass/design.md` (the change was archived on 2026-12-15, while this one was in progress); both stay in force, as "What stays true of the guard" says. The issue's mention of a "`kubectl_apply` namespace check" has no counterpart in `kubectl-apply.ts` at `17fc74aa`: the handler only appends `-n <namespace>` (`:47-49`).
+
+## Goals / Non-Goals
+
+**Goals:**
+- A string argument of a kubectl tool reaches kubectl as one argument with its characters unchanged, and the runner starts no shell, so no shell reads an argument.
+- What a caller can see stays as it was, except the differences listed in proposal.md: the fix itself and the text of three failures.
+
+**Non-Goals:**
+- Anything the proposal lists as a non-goal: #677, #678, #670, #674, #619, #671 and the other users of `child_process`.
+- Validating the tools' input types: `requireParam<string>` and `optionalParam<string[]>` cast and do not check, and a non-string stays an empty argument (D3).
+- Changing the stdin path's structure or the no-stdin path's limits (D2).
+
+## The runner in one statement
+
+> **The runner in one statement.** `executeKubectl` starts the `kubectl` executable itself, as a child process of the plugin, with no shell between them. The arguments kubectl receives are, in order, `--kubeconfig <value>`, `--context <value>` and `--namespace <value>` for each of the three that `config` sets, and then the elements of `args`, each as the string it is; an element that is not a string becomes an empty argument, as it did before. The runner passes an argument on without changing a character of it. When `config.stdin` is a non-empty string, it is written to kubectl's standard input and the input is closed. The runner keeps the 30,000 ms default timeout (`config.timeout` when set), the 100 MB output limit of a call without stdin, the trimming of stdout, its treatment of stderr (stderr that holds `Warning` or `No resources found` is ignored, other stderr fails the call) and the failure of a call that exits non-zero.
+>
+> **What it leaves alone.** What kubectl does with the arguments it receives (kubectl gives some characters a meaning of its own, for example in a jsonpath template); who may call the plugin (#619) and the permissions of its ServiceAccount; the `kubectl_exec_command` guard, whose behaviour this change does not touch, including its refusal of an argument that holds `$` or a backtick (#677); an argument that Node refuses to start a process with, one that holds a NUL byte; the stdin path's missing listener for an error on kubectl's standard input (#678); and the text of a failed call, which differs from before in the three cases listed in proposal.md (the echo of the command line, a missing kubectl, an argument that holds a NUL byte).
+
+**Assumptions, stated once.** `execFile` and `spawn` of `node:child_process` start the file they are given without a shell when the `shell` option is not set, which Node documents; the runner also passes `shell: false`. kubectl is found through the `PATH` of the plugin process, as `sh` found it. The plugin runs on Node 22 or later (`engines` in `packages/agentic-tools/package.json`). The claims about Node in this document were observed with Node v26.15.0, and the image's Node 24 (v24.23.0) was exercised by the run recorded in S8.
+
+## What stays true of the guard
+
+This change edits comments of the guard and no line of its logic or its unit cases.
+- Everything "The guard in one statement" says the tool refuses and leaves alone still holds: the order of the checks, the four commands, the calls whose command it cannot read, and the refusal of an argument that is not a string or that holds `$` or a backtick. None of those decisions is read from the runner.
+- The guard reads `args`, and the runner now hands `args` to kubectl element by element. For a call the guard lets through every element is a string (a non-string is refused first), so the argument kubectl receives at a position is the string the guard read at that position (the tool passes no kubeconfig, context or namespace, so no pair precedes `args`). Before, that held for a word of the bare character set, which `escapeShellArg` left unquoted, and for another string when the shell did not expand it; that is why the guard compared a command word only when it was a plain word and refused `$` and a backtick.
+- What no longer has the reason it was written for: the refusal of `$` and a backtick (rule 3 of the statement; D5 of the #645 design) was written because the runner's shell could expand them in double quotes. The runner has no shell, so the refusal is stricter than that reason needs. Whether to keep it is #677. Until the owner decides, the guard refuses as before, and its refusal message still names the shell (`kubectl-guard.ts:143-145`; the guard's unit cases pin the text up to `holds '$'` or `holds a backtick` and not the rest).
+- The sentences in the guard's header that name `escapeShellArg` or the runner's command string (`kubectl-guard.ts:25-41`, `:117`) are corrected to say what the runner does now. The test of the command word and the judging of the word as given are not changed.
+- The archived change `fix-kubectl-exec-denylist-flag-bypass` (its design, with "Assumptions, stated once", Context and Live check, and its delta spec) is a record of `f5ca32e9` and of the dates it names, and is left as archived. The living spec `openspec/specs/kubectl-exec-command-guard/spec.md` states the requirement "An argument that holds `$` or a backtick is refused" with the clause "Because the plugin runs kubectl through `sh -c` ..."; this change restates that requirement in a delta spec with the clause turned into a note that the runner no longer starts a shell, and what it asks for unchanged (tasks 6.2). Two sentences of the changelog fragment of #645, which is not released yet, said the plugin runs kubectl through `sh -c` as a present fact; they now say that it did until #657.
+
+## Decisions
+
+### D1: Start kubectl directly, with the argument list
+
+`executeKubectl` calls `execFile('kubectl', argv, { timeout, maxBuffer, shell: false })` for a call without stdin and `spawn('kubectl', argv, { timeout, shell: false })` for a call with stdin, where `argv` is the list of the statement above.
+
+- *Why.* It is the issue's expected fix and removes the string assembly, so there is nothing for an argument to escape from. The survey below finds no call that needs the shell.
+- *Where kubectl is found.* Through the `PATH` of the plugin process, as `sh` found it; the runner passes no `env` option. SonarCloud's rule S4036 flags a command named without a path, so the two call sites carry `// NOSONAR S4036` with the reason, as `tests/unit/helm/_helpers/helm-template.ts:93` does. The image installs kubectl in `/usr/local/bin` (`packages/agentic-tools/Dockerfile:13`).
+- *Alternatives.* (1) Keep `sh -c` and single-quote every argument, replacing each `'` with `'\''`, which the issue allows "if a shell has to stay": correct for a POSIX shell, but it keeps a shell in the path, keeps one string assembled from every argument, and leaves the guard's reasoning about the runner's command string in place; no caller needs the shell, so the condition for it does not hold. (2) Pass `shell: false` to `exec`: `exec` always builds a command string. (3) A Kubernetes client library instead of the kubectl binary: a different change.
+
+### D2: Keep the two paths and their limits
+
+The no-stdin path keeps `maxBuffer` of 100 MB and the stdin path keeps its own decoding and accumulation; only the way the process is started changes.
+
+- *Why.* The issue asks to keep the timeout, the buffer, the stdin path and the stderr handling as they are. One path for both would give the stdin path a buffer limit it does not have today, or the no-stdin path decoding it does not need.
+- *Alternative.* One `spawn` path for both: fewer lines, and a behaviour change in each.
+
+### D3: A non-string element is an empty argument, converted by the runner
+
+`buildKubectlArgs` passes a string as it is and anything else as `''`.
+
+- *Why.* `escapeShellArg` returned `""` for a value that is not a string (`typeof arg !== 'string'`, `:93-95`), not only for null or undefined. Node's `execFile` stringifies such an element (observed with Node v26.15.0: `123` reached a fake kubectl as `"123"`, `null` as `"null"`, `{}` as `"[object Object]"`), so without the conversion `kubectl_logs` with `namespace: 123` would change from `-n ""` to `-n 123`. For `kubectl_exec_command` the guard refuses a non-string first.
+- *Alternatives.* Let Node stringify: a silent change of what kubectl receives. Refuse with an error: a new refusal in three tools, which is a decision outside the issue.
+
+### D4: Remove `escapeShellArg` and `buildKubectlCommand`; add `buildKubectlArgs`
+
+- *Why.* After D1 nothing builds a shell string. An exported function whose comment says "Safely escape shell arguments to prevent command injection" while it does not (the issue's Cause) is a trap for the next caller. In the repository `base.ts` and `tests/unit/tools.test.ts` are the files that use the two functions (a grep of the `*.ts` files, outside `node_modules` and `dist`, for `escapeShellArg` and `buildKubectlCommand` at `17fc74aa`); `tools/index.ts` imports only the `KubectlTool` type from `base.ts`, and nothing re-exports them.
+- *Alternative.* Keep them marked deprecated: dead code that looks safe.
+
+### D5: The tests start real processes behind a fake kubectl
+
+The new unit file puts a fake `kubectl` first on `PATH`. It writes its argument list as JSON and its standard input to files, and each payload that holds `$(touch <file>)` or a backtick pair around `touch <file>` is checked for the argument list the fake received and for the absence of `<file>`.
+
+- *Why.* The recorded argument list shows what kubectl received, which is what the issue asks to assert on. A `touch` named in a payload creates `<file>` if a shell runs it, so `<file>` not existing shows that this payload did not create it; it does not show that no other process ran, because a process can run and create no file. That the runner starts no shell is a property of its call shape, `execFile` and `spawn` with `shell: false` (D1), which is read in `base.ts`. A mock of `spawn` alone would show the call shape and not the effect on a payload whose expansion is observable. The mock-based file `execute-kubectl-utf8-chunks.test.ts` stays, with the one assertion that pinned `sh -c` changed to the new call.
+- *Alternative.* Mocks only: faster, and they would show the call shape and not the effect.
+
+### D6: Three differences in the text of a failed call are accepted
+
+The echo of the command line (`Command failed: kubectl ...`), the missing-kubectl texts and the message for an argument that holds a NUL byte differ as proposal.md lists them. They follow from Node's `execFile` and `spawn` and cannot be kept without writing the shell's quoting again.
+
+- *Why this is not a breaking contract.* The text of the stderr that follows is kubectl's own and is unchanged. Nothing in the repository matches the echo (grep at `17fc74aa` for `Command failed: kubectl`: one place builds the tool's message, `kubectl-exec.ts:77`, and one unit test mocks it); an argument made only of the bare character set gives the same text as before.
+
+### D7: The human design gate does not apply
+
+AGENTS.md lists eight conditions; none holds.
+1. *A question left to a human.* The issue states the fix (run kubectl without a shell, `execFile` or `spawn` with the argument list) and allows single-quoting only "if a shell has to stay"; the survey finds no call that needs one. The one open decision, whether to keep the guard's refusal, is not settled here: it is #677.
+2. *A published contract.* No MCP tool schema, REST path or response shape, plugin input schema or `/execute` shape changes, and the changelog fragment is a `bugfix`. The differences for a caller are listed in proposal.md. The test for a breaking contract used here is a call that works through the shell today and cannot without it; the survey finds none.
+3. *The security model.* Who may call the plugin, the identity kubectl runs as and what the ServiceAccount may do are unchanged. The change removes a way to a shell that the plugin does not offer as a tool: PRD #66 removed `shell_exec`, and `tests/unit/tools.test.ts:22-51` pins the exact list of tools.
+4. *An ownership boundary.* None moves; the runner stays in the plugin.
+5. *A dependency or an irreversible migration.* None: `execFile` and `spawn` come from `node:child_process`, already imported.
+6. *An Engram or OpenSpec decision superseded or contradicted.* The guard's decision (Engram #3106) and D5 of the #645 design are not superseded: the refusal stays and its reason is recorded as no longer holding, with #677 holding the question.
+7. *A new major architecture decision no approved spec asks for.* The issue asks for this one.
+8. *A High or Critical finding closed as `DISAGREED`.* None so far; re-checked when the review ends (tasks 7.2).
+
+## Survey of the callers
+
+Each handler's call of `executeKubectl`, the arguments it builds, and what the shell could have done with them. "Bare" means the characters `[a-zA-Z0-9._/:=-]`, which `escapeShellArg` leaves unquoted.
+
+| Caller | Arguments it builds | Shell features involved |
+|---|---|---|
+| `kubectl_logs` (`kubectl-logs.ts:50-54`) | `logs <resource> -n <namespace>` and the caller's `args`. In-repo: `pod/<name>`, `-n <namespace>`, `--tail=200` or `--tail=<n>` (`knowledge-ingestion-job.ts:973-977`, `:1128-1132`) | none: names and `--tail=<n>` hold bare characters only |
+| `kubectl_get_resource_json` (`kubectl-get-resource-json.ts:51-58`) | `get <resource> -o json` and `-n <namespace>` when given. In-repo: `crd/clusterpolicies.kyverno.io`, `deployment/kyverno-admission-controller -n kyverno`, `validatingwebhookconfiguration/kyverno-resource-validating-webhook-cfg`, `namespace/kube-system` (`src/tools/version.ts:739-799`, `src/core/telemetry/client.ts:43`) | none: bare characters only |
+| `kubectl_apply` (`kubectl-apply.ts:45-52`) | `apply -f -` and `-n <namespace>` when given, with the manifest on stdin. In-repo: the ingestion Job's manifest and namespace (`knowledge-ingestion-job.ts:1100-1103`) | none in the arguments; the manifest reaches kubectl on stdin, never through the command string |
+| `kubectl_version` (`kubectl-version.ts:29`) | `version --output=json` | none |
+| `kubectl_exec_command` (`kubectl-exec.ts:73`) | the caller's `args` and optional `stdin`. In-repo: the status poll `jsonpath={.status.conditions[?(@.status=="True")].type}`, the lookup `jsonpath={.items[*].metadata.name}` with `-l job-name=<name>` and `--field-selector=status.phase=Succeeded`, the diagnostics `jsonpath={range .items[*]}{.metadata.name}{"="}{.status.phase}{" "}{end}`, and the cancel `delete job/<name> -n <namespace> --ignore-not-found=true --wait=false` (`knowledge-ingestion-job.ts:533-541`, `:627-640`, `:678-688`, `:1058-1060`) | the three jsonpath templates hold `"`, `[`, `]`, `(`, `)`, `?`, `@`, `*`, `{`, `}`, `=` and spaces, which stay literal inside the double quotes `escapeShellArg` puts around them (it escapes the `"`); none holds `$` or a backtick (the guard refuses those since #676) |
+
+Reading the code of the five handlers and of these call sites, no argument is built that depends on a shell expansion, a pipe, a redirect, a shell builtin or a variable of the shell's environment. Callers outside the repository are not known and were not surveyed. The recorded runs under "Live check" compare the old and the new runner on these argument lists (S5: the same argument list, standard input and result under both) and on the payloads that a shell expands (S3).
+
+## Live check
+
+Observations, with their dates and versions; where the design above says what the code does, these say what a run showed. All runs of S1 to S6 were made on 2026-12-15 on macOS with Node v26.15.0 and the `sh` of macOS (`/bin/sh`); the plugin image's Node 24 and BusyBox `sh` were not used in S1 to S6 (S8 records them). "Old" is the runner of `17fc74aa`, compiled from that commit; "new" is the runner of this change. A fake `kubectl` (a Node script first on `PATH`) recorded the argument list and the standard input it received, the names of the environment variables it saw and its process id; a `touch` named in an argument creates a canary file when a shell runs it. The scripts and logs of S2 to S6 are not in the repository; they are kept in `tmp/unit-reports/657/` of the main checkout. The unit file `packages/agentic-tools/tests/unit/tools/kubectl-runner-no-shell.test.ts` is the repeatable form of the payload part.
+
+**S1. The unit file on the old runner and on the new one.** The file has 139 tests. Run against `base.ts` of `17fc74aa`, in a run by the coder and in a second run by the main session (the second saved as `red-657-main.log`), 39 failed and 100 passed. Of the 39, 36 are the four payloads that a shell expands (`$(touch <file>)`, a backtick pair, `$NAME`, a backslash before `$(...)`) in nine call sites (the runner without stdin, the runner with stdin, the runner's configuration values, `kubectl_logs` in three arguments, `kubectl_get_resource_json` in two and `kubectl_apply` in one), and 3 are the texts that differ on purpose (S4). The 100 that passed include the seven payloads that a shell does not expand and the refusal pins of the guard. With the new runner the file passed 139 of 139, and so did `kubectl-exec.test.ts` (320, its diff against `17fc74aa` is empty), `tools.test.ts` (85), `execute-kubectl-utf8-chunks.test.ts` (12) and `vector-tools.test.ts` (143, matched by the filter): 699 of 699, run by the main session on the final tree. In an isolated copy, five mutants of `base.ts` (no `maxBuffer`, `shell: true`, a non-string passed through `String()`, no `timeout`, `args` before the configuration pairs) each failed the new file, which is the coder's observation.
+
+**S2. Differential run, 80 scenarios.** The five tool handlers and the runner were driven through the same scenarios under both builds. 56 scenarios gave the same result, the same argument list and the same standard input. 24 differed: 20 are S3 and 4 are S4.
+
+**S3. Payloads in five call sites** (`kubectl_logs` `resource`, `kubectl_get_resource_json` `namespace`, `kubectl_apply` `namespace` with a manifest on stdin, the runner without stdin and with stdin). With the old runner the canary file was created for `$(touch <file>)`, for a backtick pair around `touch <file>` and for `\$(touch <file>)` in 5 of 5 call sites each, and the fake received `''` (or `\`) in place of the argument; `$NLP_657_VALUE` reached it as the variable's value, `expanded-by-the-shell`. With the new runner no canary file was created in any of the 20 runs of those four payloads, and the fake received each payload as written. The other six payloads (`;`, `&&`, `|`, a newline, a single and a double quote, a backslash) reached the fake as written under both runners.
+
+**S4. The text that differs.** (a) A failed call without stdin whose argument holds a space: old `Command failed: kubectl get "a b"\nboom\n`, new `Command failed: kubectl get a b\nboom\n`; the same call with stdin gave the same text under both. (b) An argument that holds a NUL byte: both failed before a process was started (the tool answered with an unsuccessful result and the fake did not start); Node's message names `'command'` under the old runner and `'args[1]'` under the new. (c) No `kubectl` on `PATH`, with a shell present: without stdin the old text was `Command failed: kubectl version --output=json\n/bin/sh: kubectl: command not found\n` and the new one is `kubectl binary not found. Please install kubectl and ensure it's in your PATH.`; with stdin the old text was `kubectl command failed: sh: kubectl: command not found\n` and the new one is `spawn kubectl ENOENT`, as a rejection and with no uncaught exception.
+
+**S5. The call sites of this repository.** The eleven scenarios that use the argument lists of this repository's call sites (the four `kubectl_exec_command` calls of the ingestion job and one with stdin, `kubectl_logs`, three `kubectl_get_resource_json` calls, `kubectl_apply` with a namespace, `kubectl_version`) reached the fake with the same argument list, the same standard input and the same tool result under both runners.
+
+**S6. What did not change.** Under both runners: a timeout of 300 ms ended the call after 303 to 306 ms on both paths with the same error text (`Command failed: kubectl get pods\n` without stdin, `kubectl command failed: ` with stdin) and the fake was not running afterwards; stdout of 3,000,000 bytes was returned whole on both paths; a non-zero exit, stderr that holds `Warning` and other stderr with exit 0 gave the same results; a number or `null` in the argument list reached the fake as an empty argument; the `--kubeconfig`, `--context` and `--namespace` pairs came first. The names of the environment variables the fake saw differed by one in the 77 scenarios in which the fake ran: `OLDPWD`, which the process that ran the harness had, was in the fake's environment under the new runner and was not under the `sh` of macOS; the shell added no name.
+
+**S7. Node's `execFile`.** A probe with Node v26.15.0 showed that `execFile` turns a number, `null`, `undefined`, an object and `true` in the argument list into the texts `"123"`, `"null"`, `"undefined"`, `"[object Object]"` and `"true"` (the reason for D3), that a missing executable is an error with `code` `ENOENT` and the message `spawn kubectl ENOENT`, and that a NUL byte in an argument is an `ERR_INVALID_ARG_VALUE` error before any process starts.
+
+**S8. The plugin pod.** On 2026-12-15, at the branch head `17674be6`, `run-integration-tests.sh --file plugin.test.ts` with `SKIP_PROMETHEUS`, `SKIP_KYVERNO`, `SKIP_CNPG`, `SKIP_JAEGER` and `AI_STUB` set to `true` created the Kind cluster `nlp-ms-test`, built the plugin image from the worktree's `dist/` and ran the file once: 1 file, 10 of 10 tests passed, the new case among them (`kubectl_get_resource_json passes a name that holds $(...), a backtick pair or $HOME to kubectl as it was written (#657)`). Two idle checks of the shared cluster, 71 seconds apart, had found no cluster, no runner process and no kubeconfig file before it; the cluster was torn down afterwards with `teardown-cluster.sh`, and no Kind cluster or container remained. Before the teardown, a read-only probe (`kubectl exec -i deploy/nlp-ms-agentic-tools -- node -`; the script and its output are kept with the other scripts, see above) showed: the pod runs Node v24.23.0 as uid 10001, and `/bin/sh` is `/bin/busybox`; that shell printed `<expanded>` for `printf "<%s>\n" "$(echo expanded)"`, so it expands a substitution inside double quotes, as the `sh` of macOS did in the design of #645. For the names `$(whoami)`, a backtick pair around `whoami` and `$HOME`, the plugin's `/execute` with the new runner answered with kubectl's line `Error from server (NotFound): jobs.batch "<name>" not found`, naming each as written. The string the old runner built for the same arguments (`kubectl get "job/<name>" -o json -n nlp-ms`), run with `exec` in the pod, was answered with `jobs.batch "appuser" not found` for the first two (the shell ran `whoami`) and with `error: arguments in resource/name form may not have more than one slash` for `$HOME`. The old runner as a whole was not run in the pod: the probe ran its command string, and the probe is not part of the test suite.
+
+## Risks / Trade-offs
+
+- [A caller outside the repository relied on a shell expansion in an argument, for example `$HOME` in a path] → None is known. `kubectl_exec_command` has refused `$` and a backtick since #676, a Kubernetes object name or namespace holds neither, and a caller that did rely on it now gets kubectl's own error for the literal text.
+- [The text of a failed call differs] → Three cases, listed in proposal.md and decided in D6.
+- [Node versions differ in what `execFile` and `spawn` accept] → The runner uses the options `timeout`, `maxBuffer` and `shell`, and converts a non-string itself (D3), the one input on which Node's behaviour was observed to differ from the old rule. Node v24.23.0 of the image ran the new runner in S8.
+- [The limit on the size of one argument or of all of them is not the one of a single command string] → Not measured. The in-repo call sites pass short arguments, and the ingestion manifest, which is large, goes through stdin.
+- [The guard's refusal message names a shell that is gone] → Left as it is, because changing what the guard says is a change to its behaviour and this change does not touch that; #677 asks the owner what to do with the refusal and its message.
+
+## Migration Plan
+
+No data or configuration migration. The plugin image is built from `dist/` as before (`packages/agentic-tools/Dockerfile`), and kubectl is already in it. Roll back by reverting the pull request: the shell and its quoting return with the problem of #657, and the guard's refusal stays either way.

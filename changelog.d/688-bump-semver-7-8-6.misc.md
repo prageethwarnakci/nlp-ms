@@ -1,0 +1,9 @@
+## Bump `semver` to 7.8.6 (GHSA-rfgr-cjwv-66j6)
+
+`package-lock.json` resolved `semver` at 7.7.3, inside the range that `GHSA-rfgr-cjwv-66j6` (npm advisory 1253088, moderate: a regular expression denial of service when `semver` parses a crafted version range) covers: `>= 7.0.0, < 7.8.6`. The `Run dependency security audit` step (`better-npm-audit audit --level moderate`) exited 1 on it, so the `Security Analysis` job of the mirror CI failed (GitHub issue #688). The lock now resolves 7.8.6, the first patched 7.x release, as one copy that serves `jsonwebtoken` (runtime) and `@typescript-eslint/typescript-estree` and `better-npm-audit` (development). The same command now exits 0, and so does `npm audit --package-lock-only --audit-level=moderate`.
+
+The change is in the lockfile: the `version`, `resolved` and `integrity` of `node_modules/semver` (three lines). `package.json` and `.nsprc` are untouched. The three ranges that ask for `semver` (`^7.5.4`, `^7.6.3`, `^7.7.3`) already accept 7.8.6, 7.8.6 declares no dependencies, and no other lock entry changed. No `.nsprc` exception was added, because the update fits.
+
+Verified: `npm ci --ignore-scripts` installs the new lock and `npm ls semver` shows one `semver@7.8.6` under the three dependents; `npm ci --dry-run` refuses a copy of the lock with `semver` at 7.4.0. The unit tests that load `jsonwebtoken` through `src/core/git-utils.ts` (4 files, 52 tests) and the `tests/unit/ci/` tests that read `package-lock.json` (5 files, 86 tests) pass on the installed 7.8.6, and a throwaway script signed and verified RS256 and PS256 tokens with the real `jsonwebtoken` on it.
+
+The low `minimatch` advisory `GHSA-3924-r96c-gp9w` is below the level of the audit step and is not part of this change. Whether text from outside can reach the range parsing of `semver` in this repository or in its dependents was not analysed.

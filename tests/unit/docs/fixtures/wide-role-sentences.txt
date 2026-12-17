@@ -1,0 +1,63 @@
+# What the sentence checks of tests/unit/docs/wide-role-text.test.ts have to make of a sentence (GitHub issue #715).
+#
+# One sentence a line, as "<reading>: <sentence>"; a line that starts with # is a comment and a blank line is skipped. The
+# reading is "promise" (a sentence that promises scale or rollout under the wide role), "refuses both" (it names both commands
+# and says that the tool refuses them) or "neither" (it names at most one of them, or none, and promises nothing). The first
+# is what the checks must catch, the other two what they must let through; to teach them a new wording, add a line here first.
+
+# The sentence that #715 reports, as charts/values.yaml wrote it, and the one the changelog fragment implied.
+promise: Set it only to keep a use of the plugin's kubectl tools that the narrow RBAC refuses (scale, rollout, get of other kinds, apply of other manifests).
+promise: Set `serviceAccount.wildcardClusterRole=true` to get the old reach back, which covers `scale` and `rollout`.
+promise: The wide role runs `scale` and `rollout` again.
+promise: Set it only to keep a use that the narrow rules refuse, such as `scale` and `rollout`.
+
+# What the three texts say, and other accurate wordings of it, with the verbs the check knows.
+refuses both: `scale` and `rollout` stay refused under the wide role too.
+refuses both: So `scale`, `rollout`, `label` and `exec` are answered by the tool and not by the API server, whatever the role grants.
+refuses both: Commands such as `scale` or `rollout restart` worked and are refused now.
+refuses both: `kubectl_exec_command` refuses `scale` and `rollout` regardless of the role.
+refuses both: The tool answers `scale` and `rollout` itself, before it runs kubectl.
+refuses both: The guard rejects `rollout` and `scale` under every role.
+refuses both: `kubectl_exec_command` blocks both `scale` and `rollout` before invoking kubectl.
+refuses both: The tool denies `scale` and `rollout` under every role.
+refuses both: `scale` and `rollout` are blocked by the tool, whatever the role grants.
+refuses both: `kubectl_exec_command` returns a refusal for `scale` and `rollout`, whatever the role grants.
+refuses both: The tool refuses `scale` and `rollout`, and nothing about the role changes that.
+refuses both: `scale` and `rollout` stay refused, so the wide role does not bring them back.
+refuses both: `scale` and `rollout` stay refused, and `wildcardClusterRole=true` never restores them.
+refuses both: `kubectl_exec_command` runs only `get` and `delete` and refuses `scale`, `rollout` and every other command.
+refuses both: The tool refuses `scale`, `rollout` and any other command, whatever the role.
+neither: The wide role opens `get` or `delete` of any kind in any namespace, cluster-scoped kinds included.
+neither: `scale` stays refused under the wide role.
+
+# A negated refusal is a promise: the tool refuses both commands under every role, so "no longer refuses" is false.
+promise: With `wildcardClusterRole=true`, `kubectl_exec_command` no longer refuses `scale` and `rollout`.
+promise: With the wide role the tool does not refuse `scale` and `rollout` any more.
+promise: The guard never blocks `scale` or `rollout` under the wide role.
+promise: `scale` and `rollout` are no longer refused under the wide role.
+
+# A negation after the verb counts as well: "refuses neither" and "refuses scale but not rollout" promise a command.
+promise: With `wildcardClusterRole=true`, `kubectl_exec_command` refuses neither `scale` nor `rollout`.
+promise: With the wide role the tool refuses none of `scale`, `rollout` or `label`.
+promise: With the wide role `kubectl_exec_command` refuses `scale` but not `rollout`.
+
+# A refusal of one command does not cover the other.
+promise: With `wildcardClusterRole=true`, `kubectl_exec_command` allows `scale` again but refuses `rollout`.
+promise: `rollout` is refused by the tool, but the wide role brings `scale` back.
+
+# A refusal covers the commands next to its verb, not a command in a clause that allows it.
+promise: With `wildcardClusterRole=true`, `kubectl_exec_command` not only refuses `scale` but also runs `rollout`.
+promise: With the wide role `kubectl_exec_command` refuses `scale` while it allows `rollout`.
+promise: With the wide role the tool refuses `scale`, but `rollout` runs.
+promise: The guard refuses `scale`; under the wide role `rollout` is open.
+
+# A refusal does not cover a later word that says the command comes back under the wide role.
+promise: `scale` stays refused for the narrow role; with `wildcardClusterRole=true`, it runs again.
+promise: The tool refuses `rollout` under the narrow role, and the wide role brings it back.
+promise: `kubectl_exec_command` refuses `scale` and `rollout`, until `wildcardClusterRole=true` restores them.
+# "not only" and "not just" add to a restoration, they do not deny it.
+promise: `scale` and `rollout` stay refused under the narrow rules; the wide role not only restores `scale` but also allows `kubectl_apply` of other manifests.
+promise: `scale` and `rollout` stay refused, but `wildcardClusterRole=true` does not just bring `scale` back, it also opens `kubectl_logs` elsewhere.
+# A negation stands before one word only: the second word still says that a command comes back.
+promise: `scale` and `rollout` stay refused; the wide role does not restore `rollout` but restores `scale`.
+promise: `scale` and `rollout` stay refused, and `wildcardClusterRole=true` never restores `rollout` but brings `scale` back.

@@ -1,0 +1,1 @@
+The local/CI integration test cluster now installs CloudNativePG via the same Helm release (`cnpg`/`cnpg-system`, `cloudnative-pg` chart) that the dev cluster and `scripts/cnpg.nu` use, instead of a pinned 2023-era raw manifest (`cnpg-1.20.0.yaml`) that predates current Postgres majors — keeping one source of truth for the operator version across dev, test, and CI.

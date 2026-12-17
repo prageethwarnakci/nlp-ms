@@ -1,0 +1,1 @@
+CI no longer runs the full build/security/integration-test pipeline for PRs that only touch `**/*.md`, `docs/**`, `changelog.d/**`, or `examples/knowledgebase/**` (the KB submodule pointer) — doc-only and KB-pointer-only PRs merge without a ~50-minute wait on the integration-test matrix.

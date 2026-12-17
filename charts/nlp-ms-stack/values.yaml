@@ -1,0 +1,24 @@
+# nlp-ms-stack umbrella chart values
+# Override sub-chart values by nesting under the dependency name declared
+# in Chart.yaml (must match exactly -- Helm ignores values nested under any
+# other key, they will not reach the subchart)
+
+# nlp-ms MCP server configuration (core component - always deployed)
+# Docs: https://devopstoolkit.ai/docs/mcp/setup/kubernetes-setup
+nlp-ms:
+  # Fixed service name at http://nlp-ms:3456
+  fullnameOverride: nlp-ms
+  # Example overrides:
+  # secrets:
+  #   anthropic:
+  #     apiKey: "your-api-key"
+  #   openai:
+  #     apiKey: "your-api-key"
+  #   auth:
+  #     token: "your-auth-token"
+  # ingress:
+  #   enabled: true
+  #   className: nginx
+  # webUI:
+  #   baseUrl: "http://nlp-ms-ui.example.com"  # Set if/when a web UI is deployed separately
+

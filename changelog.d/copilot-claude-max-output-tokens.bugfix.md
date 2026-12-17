@@ -1,0 +1,5 @@
+## Fix Copilot Claude Models Sending Wrong maxOutputTokens
+
+Knowledge-ask AI answer synthesis (and any other AI call) could fail against `AI_PROVIDER=copilot` with a Claude model (e.g. `claude-haiku-4.5`) with an error like `max_tokens: 128000 > 64000, which is the maximum allowed number of output tokens for claude-haiku-4-5-20251001`.
+
+Root cause: the underlying `@ai-sdk/anthropic` SDK determines a Claude model's real max output tokens by matching its ID against a table keyed on dash notation (`claude-haiku-4-5`), but GitHub Copilot's model catalog requires dot notation (`claude-haiku-4.5`). Every Copilot Claude model ID therefore missed that lookup and got sent with an incorrect default, which Copilot's backend then rejected. Copilot-routed Claude calls now pass an explicit, correct `maxOutputTokens` for the resolved model instead of relying on the SDK's (broken, for this notation) auto-detection. Every other provider/model is unaffected and still uses the SDK's natural-maximum behavior.
