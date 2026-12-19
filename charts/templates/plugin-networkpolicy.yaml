@@ -1,0 +1,65 @@
+{{- /*
+NetworkPolicy for the built-in agentic-tools plugin (GitHub #619; OpenSpec change authenticate-plugin-execute-calls, design D8).
+
+Before this, any pod in the cluster could connect to the plugin, which runs kubectl as the chart's ServiceAccount. This policy lets only
+the pods that call it connect, and only to its own port (the plugin's own node is not blocked: a hostNetwork pod there connects, and only
+the token stops it, GitHub #694):
+
+  - the server                       nlp-ms.serverSelectorLabels
+  - the KB sync CronJob and hook Job nlp-ms.jobPodLabels, component kb-sync
+  - the KB reconcile CronJob         nlp-ms.jobPodLabels, component kb-reconcile
+  - the knowledge ingestion Jobs     app: nlp-ms, component: knowledge-ingestion. The server builds that Job in src/ (the chart cannot
+                                     render it), so the labels are written there (src/core/knowledge-ingestion-job.ts) and pinned by
+                                     tests/unit/helm/plugin-networkpolicy.test.ts against the real builder. They carry no release label,
+                                     so two releases in one namespace admit each other's ingest Jobs; the token still separates them.
+
+Ingress only: the plugin needs the API server, Qdrant and DNS, and an egress policy is a larger decision. Sources are pod selectors with
+no namespaceSelector, so they mean "pods of this namespace". The kubelet's probes (GET /health, GET /ready) come from the node, which
+most CNIs admit; that is CNI-dependent (admitted with Calico v3.33.1, GitHub #694; check other plugins, see the docs). A CNI that does not
+enforce NetworkPolicy ignores this object: the bearer token is the control that always applies, the policy is defence in depth.
+
+Rendered when the chart deploys the plugin (enabled, with an image) and plugins.agentic-tools.networkPolicy.enabled is not false
+(absent, as on a release upgraded with --reuse-values from before this change, means on): nlp-ms.pluginNetworkPolicy, _helpers.tpl.
+*/}}
+{{- if include "nlp-ms.pluginNetworkPolicy" . }}
+{{- $plugin := index .Values.plugins "agentic-tools" }}
+{{- $port := include "nlp-ms.pluginPort" (dict "name" "agentic-tools" "config" $plugin) }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-agentic-tools" .Release.Name | quote }}
+  labels:
+    {{- include "nlp-ms.labels" . | nindent 4 }}
+    app.kubernetes.io/component: plugin
+    app.kubernetes.io/part-of: nlp-ms
+  {{- $annotations := include "nlp-ms.annotations" (dict "global" .Values.annotations "local" nil) -}}
+  {{- if $annotations }}
+  annotations:
+    {{- $annotations | nindent 4 }}
+  {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: "agentic-tools"
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "nlp-ms.serverSelectorLabels" . | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "nlp-ms.jobPodLabels" (dict "root" . "component" "kb-sync") | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "nlp-ms.jobPodLabels" (dict "root" . "component" "kb-reconcile") | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              app: nlp-ms
+              component: knowledge-ingestion
+      ports:
+        - protocol: TCP
+          port: {{ $port }}
+{{- end }}

@@ -1,0 +1,3 @@
+## A lone UTF-16 surrogate in a JSON value no longer loses the resolutions audit row
+
+A lone UTF-16 surrogate (an unpaired half of a surrogate pair) in a JSON column of the `resolutions` audit row (`constraints`, `request_body`, `warnings` and the rest), in a string value or in a key, made Postgres reject the insert, and because the audit write is fail-open the whole row was silently lost. The insert now stores each such surrogate as U+FFFD, the same replacement the NUL clean uses and what the database already stores for the same value in a text column. A valid surrogate pair (an emoji) is kept, a value without a lone surrogate or a NUL is stored exactly as before, and the result returned to the caller is unchanged (#528).

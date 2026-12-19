@@ -1,0 +1,1 @@
+The plugin's NetworkPolicy was run again on an enforcing CNI (Calico v3.33.1) against merged `main`, with knowledge ingest end to end (GitHub issue #694). `SECURITY.md` and the deployment guide no longer say it was run only once, before the merge.

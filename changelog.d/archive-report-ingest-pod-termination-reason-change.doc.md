@@ -1,0 +1,3 @@
+## OpenSpec Archives the Ingest Pod Termination Reason Change
+
+The OpenSpec change `report-ingest-pod-termination-reason`, whose pull request (#787) has merged, is archived under `openspec/changes/archive/2026-12-18-report-ingest-pod-termination-reason`, and its delta is applied to `openspec/specs/knowledge-ingestion-job-wait/spec.md`. The live spec now says that the pod summary of a failed or timed-out ingest reads `<name>=<phase>/<reason>` for a listed termination reason, and that no pod gets one when any reason holds a `;`. Its timed-out scenario, which the delta first left untouched, now shows `<first>=Failed/Error`. OpenSpec documents only; no code, test or CI change.

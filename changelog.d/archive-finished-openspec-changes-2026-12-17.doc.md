@@ -1,0 +1,3 @@
+## Seven More Finished OpenSpec Changes Are Archived
+
+Seven OpenSpec changes whose pull requests had merged are archived under `openspec/changes/archive/2026-12-17-*`, and the deltas not yet in `openspec/specs/` are merged there in merge order. Three specs are new (`plugin-job-admission`, `qdrant-ingress`, `plugin-execute-body-limit`) and `plugin-execute-authentication` gains one requirement and changes another. Seven tasks are archived open, five of `narrow-plugin-clusterrole` and two of `restrict-plugin-job-shape`, each with a note on what the records do not show; for both changes that includes a security-auditor pass that no record shows.

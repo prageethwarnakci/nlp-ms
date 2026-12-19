@@ -1,0 +1,1 @@
+CI's `base-group-2` job no longer runs `plugin-tls.test.ts`: the word `plugin` in its test list matched that file too, and its TLS switch-on made `plugin-job-admission.test.ts` fail at random. The job now names each plugin test file, and a unit test fails when a CI test word selects a file that has to run alone (#811).

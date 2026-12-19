@@ -1,0 +1,28 @@
+# This workflow automatically labels pull requests based on file paths.
+# Configuration: .github/labeler.yml
+# Learn more: https://github.com/actions/labeler
+
+name: "Pull Request Labeler"
+
+on:
+- pull_request_target
+
+# Keyed on the pull request: under pull_request_target, github.ref is the base branch, so a
+# github.ref-only group made every open PR share one group and cancel each other's run (#330).
+# github.ref is the fallback for a trigger with no pull request.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  labeler:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/labeler@f27b608878404679385c85cfa523b85ccb86e213 # v6
+        with:
+          configuration-path: .github/labeler.yml
+          sync-labels: true

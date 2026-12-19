@@ -1,0 +1,5 @@
+## With Named Callers, Changing the Knowledge Base Needs the Role `knowledge-writer`
+
+**Breaking, only for a release that configures named callers.** Over the REST API, `POST`, `PUT` and `DELETE /api/v1/knowledge`, `DELETE /api/v1/knowledge/source/{sourceIdentifier}`, `POST /api/v1/knowledge/rollback` and `POST /api/v1/knowledge/source/{sourceIdentifier}/reingest` now answer 403 `FORBIDDEN` to a caller without the role, and over MCP the `manageKnowledge` operations `ingest`, `deleteByUri`, `deleteAll` and `rollback` answer `isError`. Nothing is chunked, embedded, stored or deleted. Reading, searching and asking need no role, and the knowledge sync jobs, which do not call the server, are not affected.
+
+The knowledge base holds the specification catalogue that dispatch trusts, so this keeps the right to change it apart from the right to dispatch. Give `knowledge-writer` to whatever writes the knowledge base through the server, the caller `shared-token` included if it does (`callerAuth.sharedToken.roles`), before you upgrade: earlier versions accept the role name. A release with one shared token and no callers file is unrestricted, as before. (#431)

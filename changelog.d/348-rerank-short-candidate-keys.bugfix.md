@@ -1,0 +1,5 @@
+## Knowledge-Base Reranking No Longer Fails on One Mistyped Chunk Id
+
+Knowledge-base search reranking showed every candidate to the AI under its full chunk UUID and asked for each one back, character for character. When the AI got one UUID wrong, the whole answer failed validation and the search fell back to plain vector-similarity order with no `rerankScore` on any chunk. That is how the `manageKnowledge` rerank integration test flaked in CI: the AI scored all 10 candidates but mistyped one id.
+
+The prompt now lists the candidates under short keys, `c1` to `cN`, and the reranker maps the AI's keys back to chunk ids. No chunk id is in the prompt. A valid answer is as strict as before: every key exactly once, no unknown, missing or duplicate key, and every score a number from 0 to 1. A chunk id sent back in place of its key counts as an unknown key. Any other answer still falls back to vector order, never a partial reorder. When a key is missing, the warning names the key and its chunk id. See GitHub issue #348.

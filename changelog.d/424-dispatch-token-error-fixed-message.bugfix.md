@@ -1,0 +1,5 @@
+## `dispatchIntent` no longer sends an exception's text to the caller when token verification fails (issue #424)
+
+When an exception was thrown while a confirmation token was verified, `dispatchIntent` answered with the `TOKEN_ERROR` code and the message `Token verification failed: <the exception>`. The exception's class and text went to the API client, and a failure such as a missing `DISPATCH_TOKEN_SECRET` names itself, so it disclosed server configuration state.
+
+The code stays `TOKEN_ERROR`, but the message is now fixed: `Token verification failed (requestId <id>)`, with the call's `requestId` as for `INTERNAL_ERROR` (issue #375). The exception's class and text reach the server log only, on the `Token verification error` line, bounded and with credential shapes redacted. The `Could not bootstrap confirmation token` warning is bounded and redacted the same way, for both the error's class name and its text; it carried the raw message before. Request and response shapes, other codes and statuses are unchanged.

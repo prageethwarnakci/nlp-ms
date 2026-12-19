@@ -1,0 +1,3 @@
+## Two Small Accuracy Fixes After the Ingestion-Wait Change
+
+The comment on `PluginConfig.timeout` in `src/core/plugin-types.ts` said the default was 30000 ms; the plugin client's real default is 300000 ms (five minutes, `src/core/plugin-client.ts`), so the comment now says that. `docs/troubleshooting.md` ("Knowledge Ingestion Job Wait") now states that no code path cancels or deletes the Job when the wait ends with an error: a Job still running at that point (the timeout, or a failed status query) can finish in the background, a Job that reported `Failed` has already stopped, and Kubernetes removes the Job 300 s after it reaches a terminal state. Comment and documentation only; no code, API or behaviour change.

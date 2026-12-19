@@ -1,0 +1,1 @@
+Cross-Agent Review now finishes before a branch is first pushed: a push starts CI, whose runs share a limit on concurrent jobs, and each later push cancelled the run before it. The one exception is a push without a pull request when the review needs CI's integration tests and no local cluster is free.

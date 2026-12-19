@@ -1,0 +1,3 @@
+## Integration Test Runner No Longer Copies an Unused Token Into the Cluster Secret
+
+`tests/integration/infrastructure/run-integration-tests.sh` wrote an `anthropic-auth-token` entry (the shell's `ANTHROPIC_AUTH_TOKEN`) into the test cluster's `nlp-ms-secrets` Secret, but no template of the chart maps that key to an environment variable, so nothing read it. The entry and the comment that noted it are removed, so a real token is no longer copied into the cluster for no purpose. The Secret's other keys and values are unchanged. The server's own legacy `ANTHROPIC_AUTH_TOKEN` fallback for the deepseek provider is unaffected. Fixes #545.

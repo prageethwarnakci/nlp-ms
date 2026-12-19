@@ -1,0 +1,4 @@
+# A release from before GitHub #717, cut to what tests/integration/infrastructure/chart-pod-credentials.test.ts upgrades from.
+apiVersion: v2
+name: chart-env-before-717
+version: 0.1.0

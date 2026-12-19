@@ -1,0 +1,1 @@
+`./nlp.nu setup` finishes on a clean checkout again. It now runs `npm ci` before it builds the image, and it installs a pinned Kyverno chart instead of the newest one, whose Kyverno 1.20 refused the sample policies of that time and stopped setup before nlp-ms was installed.

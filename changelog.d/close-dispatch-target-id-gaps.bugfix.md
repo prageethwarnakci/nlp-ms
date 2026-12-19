@@ -1,0 +1,11 @@
+## `dispatchIntent` Closes the Remaining Target-Id Gaps
+
+#276 made the dispatch path builder encode a target id into one path segment. Five smaller gaps were left. This fixes issue #284.
+
+- **An honest id is no longer refused after the token was issued.** The HTTP client that sends a write with `If-Match` checked the id at the end of the path against `[a-zA-Z0-9-]+`. It refused ids that `resolveIntent` writes itself, such as `draft_77` and `ispec.v1`, and every encoded id. It answered `400` on the second call, after a confirmation token had been issued and the preview shown. The client now accepts exactly the segment the path builder writes, so those writes are sent.
+- **A report read is refused, not sent with `{intentId}`.** `getIntentReport` and `listIntentReports` have an `{intentId}` in their path that no dispatch target fills. They now get `status: "error"` and `error.code: "UNSUPPORTED_OPERATION"`, and nothing is sent. Call IC-MS directly for them.
+- **A read with no id asks for the id.** A `getIntent`, `getSpecification` or `getDraft` posted without an id used to be sent as `GET .../{id}`. It now gets `needs_renegotiation` / `MISSING_TARGET_ID`, as a write without an id does, and nothing is sent. An update or delete posted with no id now gets `MISSING_TARGET_ID` at once. Before, `override: true` first issued a confirmation token for it, and the confirmed call was refused. `resolveIntent` already withholds such results, so only hand-posted results are affected.
+- **The posted target id is bounded.** The audit row's `target_id` and the `Dispatch override accepted` log entry carry at most the first 128 characters of the id you posted. The id is cut, never trimmed or rewritten.
+- **A sentence's full stop is not part of the id.** "cancel intent int-123." now extracts `int-123`, not `int-123.`. A `.` inside an id (`ispec.v1`) is kept.
+
+Two log entries no longer blame `DISPATCH_TOKEN_SECRET` for every failure: `Dispatch gate failed: the confirmation body could not be built or signed` and `Could not bootstrap confirmation token`. Each now carries an `errorClass` field beside the error message, and the message names the real problem. No REST path, MCP tool schema, token format or audit-table schema changes. Paths and tokens for honest ids are unchanged.

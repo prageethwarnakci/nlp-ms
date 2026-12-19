@@ -1,0 +1,5 @@
+## A Plugin's Request Timeout Now Covers the Reply Body
+
+The server, the KB sync and reconcile workers and the ingest Job call plugins with a timeout (`timeout` in the plugin's entry, five minutes when unset). That timer was cleared as soon as the reply's headers arrived, so reading the body was not bounded by it. A plugin, or anything answering in its place, that sent the headers and then stalled the body held the caller until Node's own body timeout (300 s without data) however short the configured timeout was, and one that kept sending a little data every few minutes held the caller with no limit.
+
+The timer now stays armed until the body has been read, and the call fails with `Plugin request timed out after <timeout>ms`. A plugin whose reply takes longer than the configured timeout from request to last byte now fails where it could succeed before. An HTTP error reply whose body stalls fails as before with its status, `Plugin returned HTTP <status>: Unknown error`, now within the timeout.

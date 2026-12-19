@@ -1,0 +1,1 @@
+The credential check on the CI log artifacts of a failed integration run now also looks for `EMBEDDINGS_API_KEY`, which the test steps receive as a CI secret. Before, a captured log that repeated that key would have been uploaded ([#514](https://github.com/prageethwarnak/nlp-ms/issues/514)).

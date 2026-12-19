@@ -1,0 +1,9 @@
+## Chart CronJob and Job pods are no longer endpoints of the server Service
+
+The kb-reconcile, kb-sync and audit-retention CronJob pods, and the kb-sync and audit-migrate hook Job pods, carried the two labels the server Service selected on (`app.kubernetes.io/name` and `app.kubernetes.io/instance`). These pods have no readiness probe, so while one ran it was a Ready endpoint of the server Service, and requests sent to it failed with a refused connection. kb-reconcile runs every 15 minutes by default. A server-pod count by those labels also counted these pods, and that made the `malformed-request-target` integration test fail. See GitHub issue #404.
+
+Each CronJob and Job pod now carries its own `app.kubernetes.io/component`: `kb-reconcile`, `kb-sync`, `audit-retention` or `audit-migrate`. It keeps the name and instance labels. The server pods carry `app.kubernetes.io/component: server`, and the server Service now selects on it. The server Deployment's `spec.selector` is unchanged, because it is immutable, so `helm upgrade` from an earlier release works.
+
+**Upgrading:** the upgrade that brings this change leaves the server Service with no Ready endpoint until the new server pod passes its readiness probe, which starts after 30 s. Helm narrows the Service selector at once, and the old server pod does not carry `component: server`. On the test cluster the gap was 33 s. Plan the upgrade for a quiet moment. Later upgrades roll as before.
+
+**If you select server pods by label:** `app.kubernetes.io/name=nlp-ms` alone still matches the CronJob and Job pods. Add `app.kubernetes.io/component=server`. `scripts/deploy-dev-complete.sh` now does this in two places: when it picks the pod whose log it checks for startup errors, and in the `kubectl logs -f` command its closing banner suggests. Before, it could check a kb-reconcile pod's log instead of the server's (GitHub issue #416).

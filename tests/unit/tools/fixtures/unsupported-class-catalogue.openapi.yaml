@@ -1,0 +1,18 @@
+openapi: 3.1.0
+info: { title: Unsupported-class test catalogue, version: 0.0.1 }
+# A catalogue whose only operation has NO `x-safety-class`. parseCatalogue
+# (src/tools/operation-catalogue.ts) defaults a missing class to 'unknown', and
+# dispatchOperation has no handler for it (UNSUPPORTED_CLASS). Used by
+# dispatch-intent-class-trust.test.ts to prove that an operation whose
+# catalogue class is not one of create | conditional | read | destructive is
+# never exempt from the confirmation requirement, whatever class the caller's
+# resolve result claims.
+paths:
+  /intent:
+    post:
+      operationId: createIntent
+      x-service: ic-ms
+      x-phase: 1
+      x-in-scope: true
+      x-requires-target: false
+      x-if-match: false

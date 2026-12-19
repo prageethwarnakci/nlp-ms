@@ -1,0 +1,8 @@
+# The class the product chart's Ingress names (ingress.className), served by Traefik's ingress-nginx provider, which
+# matches this controller value. Applied by scripts/install-traefik.sh.
+apiVersion: networking.k8s.io/v1
+kind: IngressClass
+metadata:
+  name: nginx
+spec:
+  controller: k8s.io/ingress-nginx

@@ -1,0 +1,3 @@
+A failed or timed-out knowledge ingestion Job now says why its worker container ended. The pod summary in the error message reads `<pod>=Failed/OOMKilled` instead of only `<pod>=Failed`, so an out-of-memory kill can be told from other failures without reading the pod before Kubernetes deletes it (300 s by default). If you see `OOMKilled`, raise `knowledge.ingestionJob.resources.limits.memory`.
+
+Only the reasons `OOMKilled`, `Error`, `Completed`, `ContainerCannotRun`, `DeadlineExceeded` and `StartError` are shown; any other value is left out and the pod reads as before. The `Knowledge ingestion job did not complete` prefix, the error code and the response shape are unchanged. A client that parses the pod summary must allow the optional `/<reason>`.

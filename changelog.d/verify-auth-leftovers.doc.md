@@ -1,0 +1,1 @@
+The plugin-authentication upgrade was run on a cluster with running pods, and the merged code was audited. They found two gaps: the in-cluster Qdrant accepts callers without the plugin tokens (#725, open), and the guide did not say to restart the server after adding missing plugin keys (#726, documented since).

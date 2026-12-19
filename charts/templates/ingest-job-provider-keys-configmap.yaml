@@ -1,0 +1,16 @@
+{{- /* The names of the Secrets and keys the server reads its provider keys from, never a value (GitHub issue #711;
+       _ingest-job-provider-keys.tpl). The server loads it with envFrom (deployment.yaml). */}}
+{{- with include "nlp-ms.ingestJobProviderKeys" . | trim }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-ingest-key-refs" (include "nlp-ms.fullname" $) | quote }}
+  labels:
+    {{- include "nlp-ms.labels" $ | nindent 4 }}
+  {{- with include "nlp-ms.annotations" (dict "global" $.Values.annotations "local" nil) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
+data:
+  {{- . | nindent 2 }}
+{{- end }}

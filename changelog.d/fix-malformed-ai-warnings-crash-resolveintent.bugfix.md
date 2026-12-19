@@ -1,0 +1,5 @@
+## Fix resolveIntent Crashing on a Malformed AI-Supplied Warning
+
+`parseAIResponse()` never validates the shape of the AI's raw JSON — if the model emitted its own `warnings`/`errors` entry missing a required field (e.g. `reason`/`httpStatus`), that malformed entry flowed unchanged through the merge pipeline all the way to the MCP tool's strict output schema, turning a cosmetic AI mistake into a hard `resolveIntent` failure instead of a graceful degrade.
+
+`validateAIResolvedResult` now sanitizes `warnings`/`errors` the same way it already sanitizes an incomplete `operation` object: any entry that isn't a well-formed `{code, reason, message, httpStatus}` is dropped (logged, not silently discarded) before the result reaches the tool boundary. This also covers the case where the AI supplies a non-array value for `warnings`/`errors` entirely (an object, a string, `null`) rather than an array of malformed entries — previously that crashed with `entries.filter is not a function`; it's now dropped and logged the same way.

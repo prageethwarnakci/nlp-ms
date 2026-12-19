@@ -1,0 +1,5 @@
+## Backfill Targets/Constraints from KB Defaults When Regex Fails Entirely
+
+`resolveIntent`'s "only AI succeeded" merge branch — taken when regex fails entirely (e.g. `LOCATION_NOT_PROVIDED`, most commonly a bare lowercase place name with no preposition, like "melb" instead of "in Melbourne" or "Melbourne") while the AI path still resolves — already backfilled `operation` and corrected location semantics from the resolved domain's KB data, but not `targets`/`constraints`. Live example: resolving "create lb melb" returned `targets: {}` (all four fields genuinely absent) instead of the load-balancer domain's real KB defaults (10ms latency, 99.99% availability, 5ms jitter, 0.01% packet loss).
+
+Any `targets`/`constraints` field the AI genuinely left unset in this scenario is now filled from the resolved domain's KB-parsed defaults. This only fills real gaps — a field the AI did supply, even one that looks generic or wrong, is left untouched (that's a distinct, separately-tracked class of problem, not addressed by this fix).

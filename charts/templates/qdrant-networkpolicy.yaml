@@ -1,0 +1,64 @@
+{{- /*
+NetworkPolicy for the chart's Qdrant (GitHub issue #725; OpenSpec change restrict-qdrant-ingress).
+
+The Qdrant subchart sets no API key and has no NetworkPolicy, so before this any pod in any namespace could read, change and delete the
+knowledge base: on the REST port (6333), round the plugin's bearer tokens and NetworkPolicy (#619), and on the internal gRPC port (6335),
+which the chart's Qdrant (1.15.5) serves without authentication even when an API key is set. An API key alone therefore would not close it.
+
+What connects in a chart install (measured, #725): the agentic-tools plugin (REST), the kubelet's readiness probe, and the subchart's
+`helm test` Pod. The server, the ingest Jobs and the KB sync and reconcile pods reach Qdrant only through the plugin. So the policy admits:
+
+  - the agentic-tools plugin   the labels of its Service's selector, to the port its QDRANT_URL ends at (the target of Service port 6333)
+  - the release's Qdrant pods  the subchart's selector labels, any port: replication between replicas (6335, and snapshot transfer over
+                               6333), and the `helm test` Pod, which carries the same labels
+
+Ingress only. Sources are pod selectors with no namespaceSelector, so they mean "pods of this namespace". The kubelet's probe comes from
+the node, which most CNIs admit (CNI-dependent, as for the plugin). A CNI that does not enforce NetworkPolicy ignores this object, and
+then nothing protects the chart's Qdrant. Anything else that must reach it (a Prometheus scrape, a backup job, an ingress controller)
+needs a NetworkPolicy of its own: policies add up.
+
+Rendered when the chart deploys Qdrant and qdrant.networkPolicy.enabled is not false (absent, as on a release upgraded with
+--reuse-values from before this change, means on): nlp-ms.qdrantNetworkPolicy, _helpers.tpl. It is rendered even without the chart's
+plugin, so a Qdrant with no plugin is closed rather than open.
+*/}}
+{{- if include "nlp-ms.qdrantNetworkPolicy" . }}
+{{- $qdrant := .Subcharts.qdrant }}
+{{- /* The pod port behind Service port 6333, the one QDRANT_URL names (plugin-deployment.yaml). */}}
+{{- $port := 6333 }}
+{{- range $qdrant.Values.service.ports }}
+{{- if eq (int .port) 6333 }}
+{{- $port = .targetPort | default .port }}
+{{- end }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-qdrant" .Release.Name | quote }}
+  labels:
+    {{- include "nlp-ms.labels" . | nindent 4 }}
+    app.kubernetes.io/part-of: nlp-ms
+  {{- $annotations := include "nlp-ms.annotations" (dict "global" .Values.annotations "local" nil) -}}
+  {{- if $annotations }}
+  annotations:
+    {{- $annotations | nindent 4 }}
+  {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "qdrant.selectorLabels" $qdrant | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: "agentic-tools"
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      ports:
+        - protocol: TCP
+          port: {{ $port }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "qdrant.selectorLabels" $qdrant | nindent 14 }}
+{{- end }}

@@ -1,0 +1,341 @@
+openapi: 3.1.0
+
+# ─────────────────────────────────────────────────────────────────────────────
+# NLP Resolver — Operation Catalogue (phased rollout)
+#
+# This is the operation catalogue the NLP resolver classifies against (PRD M2).
+# It is a *derived* artifact: the authoritative source for endpoints and
+# semantics is the IC-MS / ID-MS markdown specifications —
+#   examples/knowledgebase/im/baseline/intent/ic-ms/ic_ms_specification.md  (§1 API endpoints)
+#   examples/knowledgebase/im/baseline/intent/id-ms/id_ms_specification.md  (§2 API endpoints)
+# Those specs remain the source of truth for behaviour (PATCH semantics, ETag
+# rules, body shapes); this file is the machine contract the resolver and the
+# (future) dispatch half consume. Keep it in sync with the specs; do not invent
+# operations here.
+#
+# operationId == the resolver's goal-level operation (what classifyOperation
+# emits). Vendor extensions drive classification + dispatch:
+#   x-safety-class : create | conditional | read | destructive   (design §5/§6)
+#   x-phase        : which rollout phase originally introduced it (1=writes, 2=reads, 3=destructive/admin) —
+#                    historical/organisational only; does NOT gate dispatch (see x-in-scope).
+#   x-in-scope     : NLP-resolver dispatchable (true = resolver classifies AND dispatcher executes via
+#                    resolveIntent/dispatchIntent; false = resolve/classify only, dispatch deferred to a
+#                    structured tool e.g. manageIntent/manageIntentSpecification, or not built at all).
+#                    Policy (2026-07-11): NLP may dispatch every non-/hub IC-MS/ID-MS operation, gated only
+#                    by the existing per-class confirmation flow (destructive/conditional/create all require
+#                    a verified confirmation token; reads do not) — authorization is coarse today (any caller
+#                    of this service can request any in-scope op); fine-grained per-user/agent authz is
+#                    deferred to a future access-control layer, not enforced by this flag.
+#   x-requires-target : operates on an existing resource id (needs target.id or a lookup)
+#   x-if-match     : requires If-Match (ETag) — optimistic concurrency
+#
+# Adding an operation or moving it between phases is a catalogue edit, not a code change.
+# ─────────────────────────────────────────────────────────────────────────────
+
+info:
+  title: NLP Resolver Operation Catalogue
+  version: 0.1.0
+  description: >-
+    Operation set for the natural-language intent resolver, derived from the
+    IC-MS and ID-MS specifications. x-phase/x-in-scope define rollout and
+    dispatchability. Excludes /hub (subscriptions) by design.
+
+servers:
+  - url: /intentManagement/v5
+    description: Platform base path (a strict TMF exposure may map /tmf-api/intentManagement/v5)
+
+paths:
+  /intent:
+    post:
+      operationId: createIntent
+      summary: Create a runtime intent (draft or acknowledged)
+      x-service: ic-ms
+      x-safety-class: create
+      x-phase: 1
+      x-in-scope: true
+      x-requires-target: false
+      x-if-match: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: "Intent body (name, intentSpecification, expression, submit, ...)" }
+      responses:
+        '201': { description: Created (new ETag; no idempotency key — retries duplicate) }
+    get:
+      operationId: listIntents
+      summary: List runtime intents
+      x-service: ic-ms
+      x-safety-class: read
+      x-phase: 2
+      x-in-scope: true
+      x-requires-target: false
+      x-if-match: false
+      responses:
+        '200': { description: OK }
+
+  /intent/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getIntent
+      summary: Retrieve a runtime intent by id
+      x-service: ic-ms
+      x-safety-class: read
+      x-phase: 2
+      x-in-scope: true
+      x-requires-target: true
+      x-if-match: false
+      responses:
+        '200': { description: OK }
+    patch:
+      operationId: submitExistingDraft
+      summary: Admit/submit an existing DRAFT intent (state transition via PATCH)
+      description: >-
+        Partial update of an existing intent; the Phase-1 goal use is submitting
+        a draft for admission. Conditional: GET {id} for the ETag, then PATCH
+        with If-Match; on 412 re-fetch, 428 means a missing If-Match (a bug).
+      x-service: ic-ms
+      x-safety-class: conditional
+      x-phase: 1
+      x-in-scope: true
+      x-requires-target: true
+      x-if-match: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: "State transition / partial update (e.g. submit)" }
+      responses:
+        '200': { description: Updated }
+        '412': { description: Precondition Failed (ETag mismatch) }
+        '428': { description: Precondition Required (missing If-Match) }
+    delete:
+      operationId: deleteIntent
+      summary: Terminate a runtime intent
+      x-service: ic-ms
+      x-safety-class: destructive
+      x-phase: 3
+      x-in-scope: true
+      x-requires-target: true
+      x-if-match: true
+      responses:
+        '202': { description: Terminated (async — termination requested and accepted, IC-MS's actual response) }
+        '204': { description: Terminated (sync) }
+    put:
+      operationId: replaceIntent
+      summary: Full-replace a runtime intent (manageIntent tool only — not NLP-classified)
+      description: >-
+        Full replacement, draft-state only (409 if attempted on a submitted/admitted
+        intent). Unlike ID-MS's PUT, IC-MS preserves omitted fields (IC-MS §7.3) rather
+        than clearing them. Conditional: GET {id} for the ETag, then PUT with If-Match;
+        428 if If-Match missing, 412 on ETag mismatch.
+      x-service: ic-ms
+      x-safety-class: conditional
+      x-phase: 1
+      x-in-scope: true
+      x-requires-target: true
+      x-if-match: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: "Full Intent body (same field set as createIntent)" }
+      responses:
+        '200': { description: Updated }
+        '409': { description: Conflict (not in Draft state) }
+        '412': { description: Precondition Failed (ETag mismatch) }
+        '428': { description: Precondition Required (missing If-Match) }
+
+  /intent/{intentId}/intentReport:
+    parameters:
+      - name: intentId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: listIntentReports
+      summary: List reports for a runtime intent (NLP-classified from a read that names reports and the intent id; issue #328)
+      x-service: ic-ms
+      x-safety-class: read
+      x-phase: 2
+      x-in-scope: true
+      x-requires-target: true
+      x-if-match: false
+      responses:
+        '200': { description: OK }
+        '404': { description: Not Found (unknown intentId) }
+
+  /intent/{intentId}/intentReport/{id}:
+    parameters:
+      - name: intentId
+        in: path
+        required: true
+        schema: { type: string }
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getIntentReport
+      summary: Retrieve a single intent report (NLP-classified from a read that names a report id and the intent id; the report id is target.id; issue #328)
+      x-service: ic-ms
+      x-safety-class: read
+      x-phase: 2
+      x-in-scope: true
+      x-requires-target: true
+      x-if-match: false
+      responses:
+        '200': { description: OK }
+        '404': { description: Not Found (unknown intentId or report id) }
+
+  /intentSpecification:
+    post:
+      operationId: createSpecification
+      summary: Create a mutable DRAFT IntentSpecification candidate
+      x-service: id-ms
+      x-safety-class: create
+      x-phase: 1
+      x-in-scope: true
+      x-requires-target: false
+      x-if-match: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: "IntentSpecification draft body" }
+      responses:
+        '201': { description: Created (DRAFT candidate) }
+    get:
+      operationId: listSpecifications
+      summary: List IntentSpecifications (manageIntentSpecification tool only — not NLP-classified)
+      x-service: id-ms
+      x-safety-class: read
+      x-phase: 2
+      x-in-scope: true
+      x-requires-target: false
+      x-if-match: false
+      responses:
+        '200': { description: OK }
+
+  /intentSpecification/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getSpecification
+      summary: Retrieve official ACTIVE/RETIRED IntentSpecification by id (manageIntentSpecification tool only — not NLP-classified)
+      x-service: id-ms
+      x-safety-class: read
+      x-phase: 2
+      x-in-scope: true
+      x-requires-target: true
+      x-if-match: false
+      responses:
+        '200': { description: OK }
+        '404': { description: Not Found }
+    delete:
+      operationId: retireSpecification
+      summary: Retire the current ACTIVE IntentSpecification (manageIntentSpecification tool only — not NLP-classified)
+      description: >-
+        Transitions ACTIVE to RETIRED (not a physical delete). Conditional:
+        GET {id} for the ETag, then DELETE with If-Match; 409 if already
+        RETIRED or still DRAFT.
+      x-service: id-ms
+      x-safety-class: destructive
+      x-phase: 3
+      x-in-scope: true
+      x-requires-target: true
+      x-if-match: true
+      responses:
+        '204': { description: Retired }
+        '409': { description: Conflict (not ACTIVE) }
+        '412': { description: Precondition Failed (ETag mismatch) }
+        '428': { description: Precondition Required (missing If-Match) }
+
+  /intentSpecification/draft/{draftId}:
+    parameters:
+      - name: draftId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getDraft
+      summary: Retrieve a DRAFT candidate or produced version by draftId (manageIntentSpecification tool only — not NLP-classified)
+      x-service: id-ms
+      x-safety-class: read
+      x-phase: 2
+      x-in-scope: true
+      x-requires-target: true
+      x-if-match: false
+      responses:
+        '200': { description: OK }
+        '404': { description: Not Found }
+    put:
+      operationId: replaceDraft
+      summary: Full replace a DRAFT IntentSpecification candidate (manageIntentSpecification tool only — not NLP-classified)
+      description: >-
+        Deterministic full replacement (platform-preferred extension over
+        PATCH), DRAFT-only. Conditional: GET draft for the ETag, then PUT
+        with If-Match; 409 if the resource is ACTIVE/RETIRED (immutable).
+      x-service: id-ms
+      x-safety-class: conditional
+      x-phase: 1
+      x-in-scope: true
+      x-requires-target: true
+      x-if-match: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: "Full IntentSpecification draft body" }
+      responses:
+        '200': { description: Replaced }
+        '409': { description: Conflict (ACTIVE/RETIRED — immutable) }
+        '412': { description: Precondition Failed (ETag mismatch) }
+        '428': { description: Precondition Required (missing If-Match) }
+    patch:
+      operationId: authorSpecDraft
+      summary: Partial update or activate a DRAFT IntentSpecification candidate
+      description: >-
+        Conditional edit/activation of an existing spec draft; GET draft for the
+        ETag, then PATCH with If-Match. Reused by manageIntentSpecification's
+        editDraft operation (same endpoint, different caller — no separate
+        catalogue entry, see IntentOperation's editDraft comment).
+      x-service: id-ms
+      x-safety-class: conditional
+      x-phase: 1
+      x-in-scope: true
+      x-requires-target: true
+      x-if-match: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: "Draft partial update / activation" }
+      responses:
+        '200': { description: Updated }
+        '412': { description: Precondition Failed (ETag mismatch) }
+    delete:
+      operationId: deleteDraft
+      summary: Delete an unused DRAFT IntentSpecification candidate (manageIntentSpecification tool only — not NLP-classified)
+      description: >-
+        Physical delete, DRAFT-only. Conditional: GET draft for the ETag,
+        then DELETE with If-Match; 409 if the draft has already produced an
+        ACTIVE version (delete blocked).
+      x-service: id-ms
+      x-safety-class: destructive
+      x-phase: 3
+      x-in-scope: true
+      x-requires-target: true
+      x-if-match: true
+      responses:
+        '204': { description: Deleted }
+        '409': { description: Conflict (delete blocked — already produced an ACTIVE version) }
+        '412': { description: Precondition Failed (ETag mismatch) }
+        '428': { description: Precondition Required (missing If-Match) }

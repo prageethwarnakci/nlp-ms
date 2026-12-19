@@ -1,0 +1,5 @@
+Test-only: the log-masking step tests in `tests/unit/ci/mirror-workflows.test.ts` no longer depend on the developer's shell startup files (issue #649). The tests spawned `bash -e -c <script>` with only `PATH` in the environment, so bash had no `SHLVL` and a socket for stdin, took itself for a shell started by rshd or sshd, and read `~/.bashrc`. On a machine whose `~/.bashrc` is unguarded and whose `bash` lacks programmable completion (the Nix bash that `devbox run` puts first on `PATH`), four tests failed with exit 127 before the script ran. The spawn now passes `--noprofile --norc`, which change only which startup files bash reads, so the step script still runs as the CI runs it (`bash -e <file>`).
+
+Two new tests plant a hostile `~/.bashrc` (in a temporary `HOME`) and a `BASH_ENV` file (each writes a marker and exits 97) and check that neither is read. A third, control test checks that the planted files do fire in a bash that is not told to skip them, so the other two cannot pass for nothing.
+
+No product code or CI step changed.
