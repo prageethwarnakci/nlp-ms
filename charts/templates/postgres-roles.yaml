@@ -1,0 +1,38 @@
+{{/*
+The restricted database roles of the bundled audit Postgres (GitHub #423; OpenSpec change least-privilege-spent-nonces, design D5):
+one CloudNativePG DatabaseRole for the server and, while auditRetention.enabled, one for the retention CronJob, each with a password
+the operator generates and keeps in the Secret `<DatabaseRole name>-password` (keys username, password, pgpass). The chart sets no
+`duration`, so a password never changes under a running pod (CloudNativePG's own warning). The roles get no privilege here: the
+migrate hook Job grants and checks them (src/db/audit-roles.ts). `postgres.credentials.mode=single` renders none; the default reclaim
+policy `retain` then leaves the roles in the database and deletes their Secrets with these objects.
+DatabaseRole needs CloudNativePG 1.31 or newer (scripts/cnpg.nu pins it).
+*/}}
+{{- if .Values.postgres.enabled }}
+{{- $credentials := include "nlp-ms.auditDatabaseCredentials" . | fromJson }}
+{{- if ne $credentials.mode "single" }}
+{{- range $key := list "server" "retention" }}
+{{- $role := get $credentials $key }}
+{{- if $role }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: {{ printf "%s-audit-postgres-%s" (include "nlp-ms.fullname" $) $key | quote }}
+  labels:
+    {{- include "nlp-ms.labels" $ | nindent 4 }}
+spec:
+  cluster:
+    name: {{ printf "%s-audit-postgres" (include "nlp-ms.fullname" $) | quote }}
+  name: {{ $role.user | quote }}
+  login: true
+  superuser: false
+  createdb: false
+  createrole: false
+  replication: false
+  bypassrls: false
+  password:
+    mode: generate
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

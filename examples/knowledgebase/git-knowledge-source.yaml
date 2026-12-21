@@ -1,0 +1,37 @@
+# SUPERSEDED (PRD #1): no longer applied by dot.nu/deploy-dev-complete.sh.
+# The external dot-ai-controller that watches this CR silently ingests zero
+# content for every document despite reporting success (confirmed bug, no
+# local source to fix). KB sync now runs via an in-repo CronJob worker
+# instead — see charts/templates/kb-sync-cronjob.yaml, configured through
+# the `knowledgeSync.*` Helm values. Kept here only as a reference for the
+# repo/branch/paths/schedule shape that setup preserves.
+#
+# GitKnowledgeSource for automated KB ingestion from GitHub
+#
+# Behavior:
+# - Syncs every 6 hours from the prageethwarnak/im repository
+# - When files are updated: ingestion handler detects 90%+ similarity and upserts (replaces) chunks
+# - When files are deleted: GitKnowledgeSource controller removes associated chunks
+# - Deduplication is enforced via KNOWLEDGE_DEDUPLICATION_ENABLED=true and KNOWLEDGE_SIMILARITY_THRESHOLD=0.90
+#
+# URIs are stable (tied to file paths), so re-syncing same files doesn't create duplicates.
+apiVersion: dot-ai.devopstoolkit.live/v1alpha1
+kind: GitKnowledgeSource
+metadata:
+  name: company-standards
+  namespace: nlp-ms
+spec:
+  repository:
+    url: https://github.com/prageethwarnak/im
+    branch: main
+    secretRef:
+      name: nlp-ms-secrets
+      key: git-token
+  paths:
+    - "baseline/nlp-kb/**/*.md"
+  schedule: "@every 6h"
+  mcpServer:
+    url: http://nlp-ms.nlp-ms.svc.cluster.local:3456
+    authSecretRef:
+      name: nlp-ms-secrets
+      key: auth-token

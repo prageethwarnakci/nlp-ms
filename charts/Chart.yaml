@@ -1,0 +1,26 @@
+apiVersion: v2
+name: nlp-ms
+description: nlp-ms - Natural-language intent resolution and dispatch agent with a knowledge base
+type: application
+version: "1.0.0"
+appVersion: "1.0.0"
+home: https://github.com/prageethwarnak/nlp-ms
+sources:
+  - https://github.com/prageethwarnak/nlp-ms
+maintainers:
+  - name: nlp-ms maintainers
+    email: maintainers@example.com
+keywords:
+  - devops
+  - ai
+  - kubernetes
+  - deployment
+  - mcp
+  - gateway-api
+annotations:
+  category: Developer Tools
+dependencies:
+  - name: qdrant
+    version: "1.18.0"
+    repository: "https://qdrant.github.io/qdrant-helm"
+    condition: qdrant.enabled

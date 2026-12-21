@@ -1,0 +1,63 @@
+# Values of the Traefik chart that scripts/install-traefik.sh installs on this repository's Kind clusters
+# (OpenSpec change replace-ingress-nginx, design Decision 2). Not part of the product chart.
+
+# The publisher's own repository on ghcr.io: the chart's default is Docker Hub, whose anonymous pull limit can fail a
+# shared CI runner.
+image:
+  registry: ghcr.io
+  repository: traefik/traefik
+
+# One provider reads the Ingresses: the one that understands the ingress-nginx annotations.
+providers:
+  kubernetesIngressNGINX:
+    enabled: true
+    # ingress-nginx's own default. Traefik's is 60 s with 3 tries, so a request that met a pod just replaced hung 180 s.
+    proxyConnectTimeout: 5
+  kubernetesIngress:
+    enabled: false
+  # Nothing here uses Traefik's own resources (the CRDs are not installed: --skip-crds).
+  kubernetesCRD:
+    enabled: false
+
+# The chart's own IngressClass would be a default class that no provider serves. The class `nginx` is applied from
+# traefik-ingressclass.yaml.
+ingressClass:
+  enabled: false
+
+# Ports 80 and 443 of the node, which the Kind port mappings point at. readTimeout bounds the whole request (60 s by
+# default); 3600 s matches the chart's proxy timeouts, so a large ingest over a slow link is not cut.
+ports:
+  web:
+    hostPort: 80
+    transport:
+      respondingTimeouts:
+        readTimeout: 3600
+  websecure:
+    hostPort: 443
+    transport:
+      respondingTimeouts:
+        readTimeout: 3600
+
+# Kind has no load balancer: with the chart's default LoadBalancer, `helm --wait` never finishes.
+service:
+  spec:
+    type: ClusterIP
+
+# One node holds the host ports, so a rolling update could not place the new pod.
+updateStrategy:
+  type: Recreate
+  rollingUpdate: null
+
+# The figures the runner's resource preflight counts for the ingress controller.
+resources:
+  requests:
+    cpu: 100m
+    memory: 90Mi
+
+global:
+  checkNewVersion: false
+
+# Traefik applies configuration changes at most every 2 s by default. During a rollout it then holds only the old pod for
+# up to that long, and every retry goes there: requests sent right after `rollout status` returned got 504 after 15 s.
+additionalArguments:
+  - --providers.providersthrottleduration=100ms

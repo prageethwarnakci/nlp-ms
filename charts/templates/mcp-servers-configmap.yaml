@@ -1,0 +1,22 @@
+{{/*
+MCP Servers Configuration ConfigMap (PRD #358)
+Contains JSON array of enabled MCP servers for discovery by nlp-ms.
+Mounted at /etc/nlp-ms-mcp/mcp-servers.json
+*/}}
+{{- $mcpServersConfig := include "nlp-ms.mcpServersConfig" . -}}
+{{- if and $mcpServersConfig (ne $mcpServersConfig "[]") }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-mcp-servers" (include "nlp-ms.fullname" .) | quote }}
+  labels:
+    {{- include "nlp-ms.labels" . | nindent 4 }}
+  {{- $annotations := include "nlp-ms.annotations" (dict "global" .Values.annotations "local" nil) -}}
+  {{- if $annotations }}
+  annotations:
+    {{- $annotations | nindent 4 }}
+  {{- end }}
+data:
+  mcp-servers.json: |
+    {{ $mcpServersConfig | nindent 4 | trim }}
+{{- end }}

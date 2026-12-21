@@ -1,0 +1,4 @@
+# The server Deployment of a release from before GitHub #733, cut to what tests/integration/infrastructure/chart-server-env.test.ts upgrades from.
+apiVersion: v2
+name: chart-env-before-733
+version: 0.1.0

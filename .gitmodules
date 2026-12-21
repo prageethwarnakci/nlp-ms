@@ -1,0 +1,4 @@
+[submodule "examples/knowledgebase/im"]
+	path = examples/knowledgebase/im
+	url = https://github.com/prageethwarnak/im
+	branch = main

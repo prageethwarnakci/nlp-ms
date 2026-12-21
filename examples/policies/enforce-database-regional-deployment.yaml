@@ -1,0 +1,115 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: enforce-database-regional-deployment
+  labels:
+    policy-intent/id: e6406071-4f25-4a11-86a6-600870d8a503
+  annotations:
+    policy-intent/description: "Databases in Google Cloud (GCP) should always run in the us-east1 region, those in Azure should always run in the eastus region, and those in AWS should run in the us-east-1 region."
+    policy-intent/rationale: "This policy ensures consistent data locality and compliance by standardizing database regions across cloud providers. It reduces latency for applications deployed in eastern regions, simplifies disaster recovery planning, and helps meet data residency requirements. Standardized regional placement also reduces operational complexity and prevents data from being accidentally deployed in non-compliant regions."
+spec:
+  validationActions:
+  - Deny
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+      - key: kubernetes.io/metadata.name
+        operator: In
+        values:
+        - a-team
+        - b-team
+    resourceRules:
+    - apiGroups:
+      - sql.gcp.m.upbound.io
+      apiVersions:
+      - v1beta1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - databaseinstances
+    - apiGroups:
+      - rds.aws.m.upbound.io
+      apiVersions:
+      - v1beta1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - clusterinstances
+      - clusterparametergroups
+      - clusters
+      - clustersnapshots
+      - dbinstanceautomatedbackupsreplications
+      - dbsnapshotcopies
+      - globalclusters
+      - instances
+      - instancestates
+      - optiongroups
+      - parametergroups
+      - proxies
+      - snapshots
+      - subnetgroups
+    - apiGroups:
+      - dbforpostgresql.azure.m.upbound.io
+      apiVersions:
+      - v1beta1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - flexibleservers
+      - servers
+    - apiGroups:
+      - devopstoolkit.live
+      apiVersions:
+      - v1beta1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - sqls
+  variables:
+  - name: group
+    expression: request.kind.group
+  validations:
+  - expression: >-
+      variables.group != 'sql.gcp.m.upbound.io' ||
+      !has(object.spec.forProvider.region) ||
+      object.spec.forProvider.region == 'us-east1'
+    message: "GCP databases must be deployed in the us-east1 region for compliance and data locality requirements"
+  - expression: >-
+      variables.group != 'sql.gcp.m.upbound.io' ||
+      !has(object.spec.initProvider.region) ||
+      object.spec.initProvider.region == 'us-east1'
+    message: "GCP databases must be deployed in the us-east1 region for compliance and data locality requirements"
+  - expression: >-
+      variables.group != 'rds.aws.m.upbound.io' ||
+      !has(object.spec.forProvider.region) ||
+      object.spec.forProvider.region == 'us-east-1'
+    message: "AWS RDS resources must be deployed in the us-east-1 region for compliance and data locality requirements"
+  - expression: >-
+      variables.group != 'rds.aws.m.upbound.io' ||
+      !has(object.spec.initProvider.region) ||
+      object.spec.initProvider.region == 'us-east-1'
+    message: "AWS RDS resources must be deployed in the us-east-1 region for compliance and data locality requirements"
+  - expression: >-
+      variables.group != 'dbforpostgresql.azure.m.upbound.io' ||
+      !has(object.spec.forProvider.location) ||
+      object.spec.forProvider.location == 'eastus'
+    message: "Azure PostgreSQL databases must be deployed in the eastus region for compliance and data locality requirements"
+  - expression: >-
+      variables.group != 'dbforpostgresql.azure.m.upbound.io' ||
+      !has(object.spec.initProvider.location) ||
+      object.spec.initProvider.location == 'eastus'
+    message: "Azure PostgreSQL databases must be deployed in the eastus region for compliance and data locality requirements"
+  - expression: >-
+      variables.group != 'devopstoolkit.live' ||
+      !has(object.spec.region) ||
+      object.spec.region == 'us-east1' ||
+      object.spec.region == 'us-east-1' ||
+      object.spec.region == 'eastus'
+    message: "Multi-cloud SQL databases must be deployed in approved eastern regions for compliance and data locality requirements"

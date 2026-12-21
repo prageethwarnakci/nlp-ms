@@ -1,0 +1,146 @@
+# MANDATORY SCHEMA-BY-SCHEMA ANALYSIS
+#
+# App (devopstoolkit.live): HAS spec.image + spec.tag → MUST generate rule
+# Deployment: HAS spec.template.spec.containers[].image + spec.template.spec.initContainers[].image → MUST generate rule  
+# StatefulSet: HAS spec.template.spec.containers[].image + spec.template.spec.initContainers[].image → MUST generate rule
+# EnvironmentDeploymentPolicy: NO container/image fields → Can skip
+# Tag (EC2): NO container/image fields → Can skip
+# Pod: HAS spec.containers[].image + spec.initContainers[].image → MUST generate rule
+# ConfigMap: NO container/image fields → Can skip
+# ReplicationController: HAS spec.template.spec.containers[].image + spec.template.spec.initContainers[].image → MUST generate rule
+# DaemonSet: HAS spec.template.spec.containers[].image + spec.template.spec.initContainers[].image → MUST generate rule
+# Service: NO container/image fields → Can skip
+# ProviderRevision: NO container/image fields → Can skip
+# ConfigurationRevision: NO container/image fields → Can skip
+# Snapshot (RDS): NO container/image fields → Can skip
+# Usage: NO container/image fields → Can skip
+# ReplicaSet: HAS spec.template.spec.containers[].image + spec.template.spec.initContainers[].image → MUST generate rule
+# DeploymentRuntimeConfig: HAS spec.deploymentTemplate.spec.template.spec.containers[].image + spec.deploymentTemplate.spec.template.spec.initContainers[].image → MUST generate rule
+# PodDisruptionBudget: NO container/image fields → Can skip
+# AtlasSchema: HAS spec.devDB.spec.containers[].image + spec.devDB.spec.initContainers[].image → MUST generate rule
+# LaunchTemplate: NO container/image fields → Can skip
+# Namespace: NO container/image fields → Can skip
+# Environment: NO container/image fields → Can skip
+# ProviderConfigUsage: NO container/image fields → Can skip
+# KubernetesCluster: NO container/image fields → Can skip
+# FunctionRevision: NO container/image fields → Can skip
+# DeployKey: NO container/image fields → Can skip
+#
+# RESOURCES REQUIRING VALIDATION RULES: App, Deployment, StatefulSet, Pod, ReplicationController, DaemonSet, ReplicaSet, DeploymentRuntimeConfig, AtlasSchema
+#
+# Also matched, without a line above: Job and CronJob, and the pods/ephemeralcontainers subresource.
+# DeploymentRuntimeConfig is not matched: it is cluster-scoped, so a policy limited to the a-team and b-team
+# namespaces never applied to one. Matching it would be a new behaviour.
+# ReplicaSet is listed, but Kyverno's default resourceFilters skip it: a ReplicaSet is admitted and its Pods
+# are checked.
+#
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: prohibit-latest-image-tag
+  labels:
+    policy-intent/id: "7a95808e-1829-4084-b06f-0ef538fd48eb"
+  annotations:
+    policy-intent/description: "Applications must NEVER use the `latest` tag."
+    policy-intent/rationale: "Using the 'latest' tag creates unpredictable deployments and makes rollbacks difficult. Specific version tags ensure reproducible builds and enable proper change management."
+spec:
+  validationActions:
+  - Deny
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+      - key: kubernetes.io/metadata.name
+        operator: In
+        values:
+        - a-team
+        - b-team
+    resourceRules:
+    - apiGroups:
+      - ""
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - pods
+      - pods/ephemeralcontainers
+      - replicationcontrollers
+    - apiGroups:
+      - apps
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - daemonsets
+      - deployments
+      - replicasets
+      - statefulsets
+    - apiGroups:
+      - batch
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - cronjobs
+      - jobs
+    - apiGroups:
+      - devopstoolkit.live
+      apiVersions:
+      - v1beta1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - apps
+    - apiGroups:
+      - db.atlasgo.io
+      apiVersions:
+      - v1alpha1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - atlasschemas
+  variables:
+  # The pod spec of each kind that has one. An App has none and is never read through this.
+  - name: podSpec
+    expression: >-
+      object.kind == 'Pod' ? object.spec :
+      object.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec :
+      object.kind == 'AtlasSchema' ? object.spec.devDB.spec :
+      object.spec.template.spec
+  validations:
+  - expression: >-
+      object.kind != 'App' ||
+      !has(object.spec.tag) ||
+      object.spec.tag != 'latest'
+    message: "Applications must NEVER use the 'latest' tag. Using the 'latest' tag creates unpredictable deployments and makes rollbacks difficult. Please specify an explicit version tag to ensure reproducible builds and enable proper change management."
+  - expression: >-
+      object.kind == 'App' ||
+      !has(variables.podSpec.containers) ||
+      variables.podSpec.containers.all(container,
+        !has(container.image) || container.image == '' ||
+        (!container.image.matches('.*:latest$') && !container.image.matches('^[^:]+$')))
+    message: "Applications must NEVER use the 'latest' tag. Using the 'latest' tag creates unpredictable deployments and makes rollbacks difficult. Please specify an explicit version tag to ensure reproducible builds and enable proper change management."
+  - expression: >-
+      object.kind == 'App' ||
+      !has(variables.podSpec.initContainers) ||
+      variables.podSpec.initContainers.all(container,
+        !has(container.image) || container.image == '' ||
+        (!container.image.matches('.*:latest$') && !container.image.matches('^[^:]+$')))
+    message: "Applications must NEVER use the 'latest' tag in init containers. Using the 'latest' tag creates unpredictable deployments and makes rollbacks difficult. Please specify an explicit version tag to ensure reproducible builds and enable proper change management."
+  - expression: >-
+      object.kind == 'App' ||
+      !has(variables.podSpec.ephemeralContainers) ||
+      variables.podSpec.ephemeralContainers.all(container,
+        !has(container.image) || container.image == '' ||
+        (!container.image.matches('.*:latest$') && !container.image.matches('^[^:]+$')))
+    message: "Applications must NEVER use the 'latest' tag in ephemeral containers. Using the 'latest' tag creates unpredictable deployments and makes rollbacks difficult. Please specify an explicit version tag to ensure reproducible builds and enable proper change management."
